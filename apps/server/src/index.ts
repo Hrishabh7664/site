@@ -5,11 +5,12 @@ import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
 import { createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
+import { handleChessDisconnect, initMatchFromHandoff, registerChessHandlers, startChessClockTicker } from "./services/chessService.js";
 
 const app=Fastify({logger:true});
 const port=Number(process.env.PORT??3000); const secret=process.env.JWT_SECRET??"development-only-change-me";
 await app.register(cors,{origin:true}); await app.register(jwt,{secret,sign:{expiresIn:"7d"}});
-const io=new Server(app.server,{cors:{origin:true}}); setIO(io);
+const io=new Server(app.server,{cors:{origin:true}}); setIO(io); startChessClockTicker(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
 app.decorateRequest("player", null as unknown as PlayerSummary);
 type AuthRequest=FastifyRequest;
@@ -24,11 +25,11 @@ app.post("/api/auth/dev-login",async(req,reply)=>{const parsed=devLogin.safePars
 app.get("/api/me",auth,async(req:AuthRequest)=>req.player);
 app.get("/api/rooms",auth,async(req:any)=>({rooms:await listRooms(String(req.query.gameId??""))}));
 app.get("/api/rooms/code/:code",auth,async(req:any,reply)=>{const room=await getRoom(String(req.params.code).toUpperCase());return room??reply.code(404).send({error:{code:"ROOM_NOT_FOUND",message:"Room not found or expired."}});});
-app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=gameList.find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||!game.maps.includes(p.data.map)||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});
+app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=gameList.find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||(game.maps.length>0&&!game.maps.includes(p.data.map))||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/join",auth,async(req:AuthRequest,reply)=>{try{const room=await joinRoom((req.params as any).code,req.player);io.to(`room:${room.code}`).emit("room:state",room);return room;}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/leave",auth,async(req:AuthRequest,reply)=>{try{return await leaveRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/ready",auth,async(req:AuthRequest,reply)=>{try{return await setReady((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
-app.post("/api/rooms/:code/start",auth,async(req:AuthRequest,reply)=>{try{return await startRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
+app.post("/api/rooms/:code/start",auth,async(req:AuthRequest,reply)=>{try{const handoff=await startRoom((req.params as any).code,req.player.id);await initMatchFromHandoff(handoff);return handoff;}catch(e){return failure(e,reply);}});
 app.post("/api/matchmaking/quick",auth,async(req:AuthRequest,reply)=>{const p=z.object({gameId:z.string()}).safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const out=await quickMatch(req.player,p.data.gameId);if(out.joined.players.length===1)io.emit("room:created",{room:out.room});return out;}catch(e){return failure(e,reply);}});
 app.post("/api/session/result",auth,async(_req,reply)=>reply.code(501).send({error:{code:"NOT_IMPLEMENTED",message:"Session result persistence is out of scope for the lobby MVP."}}));
 app.setErrorHandler((error,_req,reply)=>{app.log.error(error);reply.code(500).send({error:{code:"INTERNAL_ERROR",message:"Something went wrong."}});});
@@ -39,6 +40,7 @@ async function broadcastPresence(){clearTimeout(presenceTimer);presenceTimer=set
 io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id:string}>(token);const result=await pool.query("SELECT id,username,display_name AS \"displayName\",avatar_url AS \"avatarUrl\",flair FROM users WHERE id=$1",[claims.id]);if(!result.rowCount)throw new Error();socket.data.user=result.rows[0] as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
 io.on("connection",async socket=>{const user=socket.data.user as PlayerSummary;socket.join(`user:${user.id}`);const sockets=userSockets.get(user.id)??new Set<string>();sockets.add(socket.id);userSockets.set(user.id,sockets);if(sockets.size===1)await redis.multi().sadd("presence:users",user.id).expire("presence:users",86400).exec();await broadcastPresence();
  socket.on("room:subscribe",async({code}:{code:string})=>{const room=await getRoom(String(code).toUpperCase());if(!room?.players.some(p=>p.id===user.id))return;socket.join(`room:${room.code}`);socket.emit("room:state",room);});socket.on("room:unsubscribe",({code}:{code:string})=>socket.leave(`room:${String(code).toUpperCase()}`));socket.on("rtc:signal",async({code,targetUserId,signal}:{code:string;targetUserId:string;signal:unknown})=>{const room=await getRoom(String(code).toUpperCase());if(room?.players.some(p=>p.id===user.id)&&room.players.some(p=>p.id===targetUserId))io.to(`user:${targetUserId}`).emit("rtc:signal",{fromUserId:user.id,signal});});
- socket.on("disconnect",async()=>{const current=userSockets.get(user.id);current?.delete(socket.id);if(!current?.size){userSockets.delete(user.id);await redis.srem("presence:users",user.id);await leaveCurrent(user.id);}await broadcastPresence();});
+ registerChessHandlers(io,socket,user);
+ socket.on("disconnect",async()=>{const current=userSockets.get(user.id);current?.delete(socket.id);if(!current?.size){userSockets.delete(user.id);await redis.srem("presence:users",user.id);await leaveCurrent(user.id);await handleChessDisconnect(io,user.id);}await broadcastPresence();});
 });
 await app.listen({port,host:"0.0.0.0"});
