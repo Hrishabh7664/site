@@ -1,0 +1,7 @@
+import type { Handoff, Room } from "../game/model";
+
+export const backendUrl=(import.meta.env.VITE_API_URL?.trim()||"http://localhost:8080").replace(/\/$/,"");
+export const tokenKey="slither_token";
+export type User={id:string;username:string;displayName:string;avatarUrl:string;flair:string|null};
+export async function request<T>(path:string,body?:unknown,method="GET"):Promise<T>{const token=localStorage.getItem(tokenKey);const response=await fetch(`${backendUrl}/api${path}`,{method,headers:{"Content-Type":"application/json",...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});const data=await response.json();if(!response.ok)throw new Error(data?.error?.message??"The arcade server could not complete that request.");return data as T;}
+export const api={login:(username:string,displayName:string)=>request<{token:string;user:User}>("/auth/dev-login",{username,displayName},"POST"),me:()=>request<User>("/me"),createRoom:(input:unknown)=>request<Room>("/rooms",input,"POST"),joinRoom:(code:string)=>request<Room>(`/rooms/${encodeURIComponent(code)}/join`,{},"POST"),room:(code:string)=>request<Room>(`/rooms/code/${encodeURIComponent(code)}`),ready:(code:string)=>request<Room>(`/rooms/${encodeURIComponent(code)}/ready`,{},"POST"),start:(code:string)=>request<Handoff>(`/rooms/${encodeURIComponent(code)}/start`,{},"POST"),leave:(code:string)=>request<{ok:boolean}>(`/rooms/${encodeURIComponent(code)}/leave`,{},"POST")};
