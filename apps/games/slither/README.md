@@ -42,7 +42,7 @@ npm run dev -- --host 0.0.0.0 --port 5174
 
 Replace the address with the host's current Wi-Fi/LAN address. Other players on that network open `http://192.168.31.253:5174`, enter their own handles, and join the six-character room code. If a device cannot connect, allow inbound TCP ports `5174` and `8080` through the host firewall.
 
-The room host runs the simulation in their browser and sends snapshots over WebRTC data channels. Player steering goes directly to the host over the same peer connection. The app server authenticates players, coordinates rooms, and relays signaling only; it does not run or store game state. Google STUN is used for peer connection setup. Some restrictive internet NATs require a TURN relay, which this MVP does not include.
+The room host runs the simulation in their browser. WebRTC data channels carry snapshots and steering when peers can connect directly; authenticated Socket.IO signaling relays game packets when mobile networks or NATs block peer connections. The app server coordinates rooms and relays packets but does not run or store game state. For phones on the same Wi-Fi, open the lobby using the host computer's LAN address, not `localhost`; local preview URLs that point at `localhost` are adjusted to that same host.
 
 ## License and assets
 

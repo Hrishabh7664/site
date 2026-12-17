@@ -8,8 +8,13 @@ type BridgeMessage = { type: "campus-arcade:ready" } | { type: "campus-arcade:ex
 
 function getGameUrl() {
   const configured = import.meta.env.VITE_SLITHER_URL?.trim();
-  if (configured) return new URL(configured, window.location.href);
+  if (configured) {
+    const url = new URL(configured, window.location.href);
+    if (["localhost", "127.0.0.1"].includes(url.hostname) && !["localhost", "127.0.0.1"].includes(window.location.hostname)) url.hostname = window.location.hostname;
+    return url;
+  }
   if (["localhost", "127.0.0.1"].includes(window.location.hostname)) return new URL("http://localhost:5174/");
+  if (window.location.port === "5173") return new URL(`${window.location.protocol}//${window.location.hostname}:5174/`);
   return new URL("/games/slither/", window.location.origin);
 }
 
