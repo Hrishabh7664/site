@@ -1,0 +1,8 @@
+import { createContext, useContext, useEffect, useMemo, useState, type AnchorHTMLAttributes, type ReactNode } from 'react';
+interface RouterValue { pathname:string; navigate:(path:string)=>void; }
+const RouterContext=createContext<RouterValue>({pathname:window.location.pathname,navigate:()=>undefined});
+export function BrowserRouter({children}:{children:ReactNode}){const [pathname,setPathname]=useState(window.location.pathname);const navigate=(path:string)=>{window.history.pushState({},'',path);setPathname(path);};useEffect(()=>{const onPop=()=>setPathname(window.location.pathname);window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);const value=useMemo(()=>({pathname,navigate}),[pathname]);return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;}
+export function useLocation(){return {pathname:useContext(RouterContext).pathname};}
+export function useNavigate(){return useContext(RouterContext).navigate;}
+export function Link({to,children,onClick,...rest}:AnchorHTMLAttributes<HTMLAnchorElement>&{to:string}){const navigate=useNavigate();return <a href={to} {...rest} onClick={event=>{onClick?.(event);if(event.defaultPrevented)return;event.preventDefault();navigate(to);}}>{children}</a>;}
+export function NavLink({to,children,className,...rest}:Omit<AnchorHTMLAttributes<HTMLAnchorElement>,'className'>&{to:string;className?:string|((arg:{isActive:boolean})=>string)}){const {pathname}=useLocation();const active=pathname===to||pathname==='/'&&to==='/feed';const classes=typeof className==='function'?className({isActive:active}):className;return <Link to={to} className={classes} aria-current={active?'page':undefined} {...rest}>{children}</Link>;}

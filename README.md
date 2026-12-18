@@ -19,6 +19,7 @@
 11. [Planned System Architecture & Tech Stack](#11-planned-system-architecture--tech-stack)
 12. [Future Modules & Extensibility](#12-future-modules--extensibility)
 13. [Phased Implementation Roadmap](#13-phased-implementation-roadmap)
+14. [Repository Branch & Contributor Rules](#14-repository-branch--contributor-rules)
 
 ---
 
@@ -271,6 +272,20 @@ The platform is designed modularly so the following features can be plugged in c
 | **Phase 5** | **Campus Arcade** | Common Gaming Lobby (public/private rooms, room codes, Quick Match), 5+ multiplayer games, Chess/Checkers automated knockout mode |
 | **Phase 6** | **Expansion** | DMs, Marketplace, Lost & Found, Event Calendar, Inter-branch championships |
 
+---
+
+## 14. Repository Branch & Contributor Rules
+
+To keep `main` clean and isolate game development:
+
+| Branch / Role | Access & Restrictions |
+| :--- | :--- |
+| **`main`** | Protected branch. Only repository admin (`Hrishabh7664`) can push directly. Force pushes and branch deletions are blocked. |
+| **`games`** | Dedicated branch for Campus Arcade and multiplayer game development. |
+| **`priyanshumishra0323`** | Restricted to committing and pushing **only** to the `games` branch. Direct pushes to `main` or creating/pushing to any other branch are disallowed. |
+| **Merging to `main`** | All changes from `games` must be submitted via a **Pull Request** and approved by `Hrishabh7664` before merging. |
+
+---
 
 # Campus Arcade: Common Gaming Lobby MVP
 

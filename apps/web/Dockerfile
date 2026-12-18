@@ -1,13 +1,22 @@
-FROM node:20-alpine AS build
-WORKDIR /app
-COPY package*.json ./
+FROM node:20-alpine AS web-build
+WORKDIR /app/web
+COPY apps/web/package*.json ./
 RUN npm ci
-COPY tsconfig.json vite.config.ts index.html ./
-COPY src ./src
+COPY apps/web/tsconfig.json apps/web/vite.config.ts apps/web/index.html ./
+COPY apps/web/src ./src
 ARG VITE_PUBLIC_URL=
 ENV VITE_PUBLIC_URL=$VITE_PUBLIC_URL
 RUN npm run build
-FROM nginx:alpine AS static
-COPY --from=build /app/dist /usr/share/nginx/html
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+FROM node:20-alpine AS slither-build
+WORKDIR /app/slither
+COPY apps/games/slither/package*.json ./
+RUN npm ci
+COPY apps/games/slither/tsconfig.json apps/games/slither/vite.config.ts apps/games/slither/index.html ./
+COPY apps/games/slither/src ./src
+RUN npm run build
+
+FROM nginx:alpine AS static
+COPY --from=web-build /app/web/dist /usr/share/nginx/html
+COPY --from=slither-build /app/slither/dist /usr/share/nginx/html/games/slither
+COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf

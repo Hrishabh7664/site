@@ -13,8 +13,7 @@ function getGameUrl() {
     if (["localhost", "127.0.0.1"].includes(url.hostname) && !["localhost", "127.0.0.1"].includes(window.location.hostname)) url.hostname = window.location.hostname;
     return url;
   }
-  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) return new URL("http://localhost:5174/");
-  if (window.location.port === "5173") return new URL(`${window.location.protocol}//${window.location.hostname}:5174/`);
+  if (window.location.port === "5173") return new URL(`${window.location.protocol}//${window.location.hostname}:8080/games/slither/`);
   return new URL("/games/slither/", window.location.origin);
 }
 

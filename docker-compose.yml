@@ -19,7 +19,8 @@ services:
 
   web:
     build:
-      context: ./apps/web
+      context: .
+      dockerfile: apps/web/Dockerfile
       args:
         VITE_PUBLIC_URL: ${PUBLIC_URL:-}
     expose:

@@ -15,9 +15,9 @@ function bindSocket(userId:string){const socket=connectSocket();if(boundSocketId
 async function fetchRooms(games:Game[]){const pairs=await Promise.all(games.map(async g=>[g.id,(await api.rooms(g.id)).rooms] as const));useLobbyStore.setState({rooms:Object.fromEntries(pairs)});}
 export const useLobbyStore=create<LobbyState>((set,get)=>({
   user:null,games:[],rooms:{},presence:emptyPresence,room:null,handoff:null,notice:"",
-  initialize:async()=>{try{const games=await api.games();set({games});if(localStorage.getItem(tokenKey)){try{const user=await api.me();set({user});bindSocket(user.id);await fetchRooms(games);}catch{localStorage.removeItem(tokenKey);set({notice:"SESSION EXPIRED — SIGN IN AGAIN"});}}}catch(e){set({notice:(e as Error).message});}},
-  login:async(username,displayName)=>{const result=await api.login(username,displayName);localStorage.setItem(tokenKey,result.token);set({user:result.user});window.history.pushState(null,"","/lobby");bindSocket(result.user.id);await get().refreshRooms();},
-  logout:()=>{disconnectSocket();boundSocketId=undefined;localStorage.removeItem(tokenKey);set({user:null,room:null,handoff:null,presence:emptyPresence});window.history.replaceState(null,"","/");},
+  initialize:async()=>{try{const games=await api.games();set({games});if(localStorage.getItem(tokenKey)){try{const user=await api.me();set({user});bindSocket(user.id);await fetchRooms(games);}catch{localStorage.removeItem(tokenKey);set({notice:"SESSION EXPIRED ï¿½ SIGN IN AGAIN"});}}}catch(e){set({notice:(e as Error).message});}},
+  login:async(username,displayName)=>{const result=await api.login(username,displayName);localStorage.setItem(tokenKey,result.token);set({user:result.user});bindSocket(result.user.id);await get().refreshRooms();},
+  logout:()=>{disconnectSocket();boundSocketId=undefined;localStorage.removeItem(tokenKey);set({user:null,room:null,handoff:null,presence:emptyPresence});},
   refreshRooms:async()=>{const {games}=get();if(games.length)await fetchRooms(games);},
   enterRoom:room=>{set({room,handoff:null});connectSocket().emit("room:subscribe",{code:room.code});},
   createRoom:async input=>{const room=await api.create(input);get().enterRoom(room);},
