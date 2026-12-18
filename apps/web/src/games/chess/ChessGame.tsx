@@ -88,83 +88,14 @@ function formatClock(ms: number): string {
 }
 
 function PieceSvg({ color, type }: { color: ChessColor; type: PieceSymbol }) {
-  const fill = color === "w" ? "#ffffff" : "#111827";
-  const stroke = color === "w" ? "#1e293b" : "#e2e8f0";
-  const inner = color === "w" ? "#1e293b" : "#e2e8f0";
-
+  const shade = color === "w" ? "l" : "d";
   return (
-    <svg className="chess-piece-svg" viewBox="0 0 45 45" aria-hidden="true">
-      {type === "p" && (
-        <>
-          <circle cx="22.5" cy="14" r="5.5" fill={fill} stroke={stroke} strokeWidth="2" />
-          <path d="M16 33c0-5 3-9 6.5-11.5C26 24 29 28 29 33H16z" fill={fill} stroke={stroke} strokeWidth="2" />
-          <rect x="12" y="34" width="21" height="4" rx="1.5" fill={fill} stroke={stroke} strokeWidth="2" />
-        </>
-      )}
-      {type === "r" && (
-        <>
-          <path
-            d="M12 10h4v4h4v-4h5v4h4v-4h4v8l-3 3v12H15V21l-3-3v-8z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <rect x="11" y="34" width="23" height="4" rx="1.5" fill={fill} stroke={stroke} strokeWidth="2" />
-        </>
-      )}
-      {type === "n" && (
-        <>
-          <path
-            d="M14 34l2-12-4-2 3-8 6-3 3 3c4 1 8 5 8 12v10H14z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <circle cx="19" cy="16" r="1.5" fill={inner} />
-          <rect x="11" y="34" width="23" height="4" rx="1.5" fill={fill} stroke={stroke} strokeWidth="2" />
-        </>
-      )}
-      {type === "b" && (
-        <>
-          <ellipse cx="22.5" cy="10" rx="2.5" ry="2.5" fill={fill} stroke={stroke} strokeWidth="2" />
-          <path d="M15 33c0-7 3.5-14 7.5-19 4 5 7.5 12 7.5 19H15z" fill={fill} stroke={stroke} strokeWidth="2" />
-          <path d="M19 20l7 5" stroke={inner} strokeWidth="2" strokeLinecap="round" />
-          <rect x="11" y="34" width="23" height="4" rx="1.5" fill={fill} stroke={stroke} strokeWidth="2" />
-        </>
-      )}
-      {type === "q" && (
-        <>
-          <circle cx="9" cy="14" r="2.2" fill={fill} stroke={stroke} strokeWidth="1.5" />
-          <circle cx="15.5" cy="10" r="2.2" fill={fill} stroke={stroke} strokeWidth="1.5" />
-          <circle cx="22.5" cy="8.5" r="2.2" fill={fill} stroke={stroke} strokeWidth="1.5" />
-          <circle cx="29.5" cy="10" r="2.2" fill={fill} stroke={stroke} strokeWidth="1.5" />
-          <circle cx="36" cy="14" r="2.2" fill={fill} stroke={stroke} strokeWidth="1.5" />
-          <path
-            d="M10 17l5 16h15l5-16-6.5 7-6-10-6 10L10 17z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <rect x="11" y="34" width="23" height="4" rx="1.5" fill={fill} stroke={stroke} strokeWidth="2" />
-        </>
-      )}
-      {type === "k" && (
-        <>
-          <path d="M22.5 7v7M19 10.5h7" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
-          <path
-            d="M13 33c-2-6 1-13 9.5-13S34 27 32 33H13z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <rect x="11" y="34" width="23" height="4" rx="1.5" fill={fill} stroke={stroke} strokeWidth="2" />
-        </>
-      )}
-    </svg>
+    <img
+      className="chess-piece-svg"
+      src={`/chess-assets/Chess_${type}${shade}t45.svg`}
+      alt={`${color === "w" ? "White" : "Black"} ${type}`}
+      draggable={false}
+    />
   );
 }
 
