@@ -302,58 +302,65 @@ Nginx gateway :8080 ---------------? static web service
     ?
 Fastify + Socket.IO :3000
     +-- Redis 7: expiring rooms, membership indexes, presence, quick match
-    +-- Postgres 16: dev user identities
+    +-- Postgres 16: accounts, sessions, social content and rankings
 ```
 
 There is one Node server process. The server relays lobby events and RTC signaling; it never handles gameplay packets beyond relaying the future signaling payload.
 
 ## Run locally with Docker
 
-1. Copy `.env.example` to `.env`. Set a long random `JWT_SECRET`. If you change `POSTGRES_PASSWORD`, update the password in `DATABASE_URL` to match.
-2. Start the stack:
+1. Copy `.env.example` to `.env`. Generate three independent secrets with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Set JWT_SECRET, POSTGRES_PASSWORD and APP_PASSWORD. For an existing volume keep its current POSTGRES_PASSWORD. Use URL-safe database passwords. Set CDN_HOST to your image host and APP_ORIGINS to the exact comma-separated browser origins, including port.
+2. Run `docker compose up -d --build --wait`. The one-shot migrate service runs Drizzle migrations with the database owner. The API connects as campus_app with no schema privileges beyond usage. Run `docker compose run --rm migrate` to reapply grants and pending migrations. For a standalone migration from apps/server run `npm ci`, `npm run build` and `npm run migrate` with the owner DATABASE_URL and APP_PASSWORD set. Give the runtime its own campus_app DATABASE_URL.
+3. Open [Gaming](http://localhost:8080/gaming). The existing shell still has its own demo sign-in. Use **Create a new account** in the arcade with a lowercase college address and a password containing a letter and number (8?256 characters). The standalone Slither form uses this same account.
 
-   ```sh
-   docker compose up --build
-   ```
-
-3. Open [http://localhost:8080](http://localhost:8080) and sign in with a dev handle such as `arjun`.
-
-Docker Compose starts the gateway, static frontend, Fastify/Socket.IO server, Redis and Postgres. The database schema is initialized on the first start. To reset development data, stop the stack and remove the `postgres-data` volume.
+The first migration preserves development identities and UUIDs in users with non-login addresses and null password hashes. The original table remains archived as legacy_arcade_users. Development tokens expire on upgrade. Back up production data before migration.
 
 ## Cross-machine testing
 
-Set `PUBLIC_URL` in `.env` to the host machine's reachable address, such as `http://192.168.1.10:8080`, then rebuild/restart the stack with `docker compose up --build`. Allow inbound TCP traffic on port 8080 on the host firewall. Devices on the same network should open that address; the web client uses the same public URL for REST and Socket.IO. For an internet test, use a publicly reachable HTTPS URL and configure TLS at the gateway/load balancer.
+Add the LAN origin to `APP_ORIGINS` and set `PUBLIC_URL` in `.env` to the host machine's reachable address, such as `http://192.168.1.10:8080`, then rebuild/restart the stack with `docker compose up --build`. Allow inbound TCP traffic on port 8080 on the host firewall. Devices on the same network should open that address; the web client uses the same public URL for REST and Socket.IO. For an internet test, use a publicly reachable HTTPS URL and configure TLS at the gateway/load balancer.
 
 ## Manual acceptance flow
 
-1. Open the lobby in two browser profiles and sign in as `arjun` and `priya`; presence and room lists update over Socket.IO without polling.
+1. Open the lobby in two browser profiles and sign in with two separate college accounts; presence and room lists update over Socket.IO without polling.
 2. Create a Slither public room as Arjun. Priya should see the room appear live and join it from the card or with its six-character code.
-3. Toggle ready as Priya. Arjun should see the updated badge, start the match, and both clients should reach the placeholder handoff screen.
+3. Toggle ready as Priya. Arjun should see the updated badge, start the match, and both clients should reach the Slither arena.
 4. Return to the lobby and verify the room is cleaned up. Create a private room and confirm it does not appear in public lists but joins by code.
 5. Use Quick Match for Tank Wars from both profiles; the second player should join the first open room.
 6. For cross-machine testing, follow the `PUBLIC_URL` instructions above. Check the browser network panel while idle; there should be no periodic REST requests.
 
-A curl smoke script is included at `scripts/smoke-test.sh` for health, registry, dev login, room creation, single-player dev handoff, and cleanup.
+## Backend API
 
-## Configuration
+Use Node 22 or newer. All paths below have the /api prefix. Send JSON with a 1 MiB maximum. Protected routes take `Authorization: Bearer <accessToken>`. Errors use `{error:{code,message}}`. Treat all returned user text as plain text. Render with text nodes. Media fields accept only HTTPS URLs on CDN_HOST.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PUBLIC_URL` | `http://localhost:8080` | Public client/socket origin. Leave unset for same-origin local access; use the LAN/public address for remote devices. |
-| `JWT_SECRET` | Development-only fallback | JWT signing secret. Set a unique long secret before sharing the service. |
-| `DATABASE_URL` | `postgres://arcade:arcade@postgres:5432/campus_arcade` | Postgres connection string. |
-| `REDIS_URL` | `redis://redis:6379` | Redis connection string. |
-| `PORT` | `3000` | Fastify listener port inside the container. |
-| `POSTGRES_PASSWORD` | `arcade` | Compose's local Postgres password. |
+- Auth supports POST /auth/register with {email,password,displayName?}, /auth/login with {email,password}, /auth/refresh, /auth/logout and /auth/change-password with {currentPassword,newPassword}. GET and PATCH /auth/me expose the current account. GET /me keeps the lobby player shape. Registration parses addresses such as arjun.sharma_it_2023@tsdcem.ac.in using the June academic year in India. Passwords use Argon2id. Email ownership verification and OTP are deferred. The verification hook currently permits password accounts.
+- Registration and login issue a 15-minute HS256 accessToken (also token for the lobby). Browser requests with Origin get a seven-day Secure HttpOnly SameSite=Strict refresh cookie scoped to /api/auth. Use HTTPS and credentials include, POST {} to refresh and reconnect sockets using the new JWT. Native clients without Origin receive refreshToken in JSON and POST {refreshToken}. Rotation invalidates the previous session. Reuse revokes the family. Password changes revoke every session. Never log credentials. Helmet protects API responses, including frame denial. The game iframe is served by the separate static web container.
+- GET/POST /posts uses content, category, optional title, scope, scopeRef, mediaUrls, poll and isAnonymous. GET/DELETE /posts/:id, GET/POST /posts/:id/comments, DELETE /comments/:id and GET /users/:username/posts cover threads. Branch/year are inferred from the account. Division requires a staff-provisioned users.division. Feed sorts include new, top and trending.
+- GET/POST /confessions, GET /confessions/top-today and staff DELETE /confessions/:id. The top window starts at India midnight. Five net downvotes hide a confession. GET/POST /college-corner, GET /college-corner/:id and /college-corner/leaderboard, POST /college-corner/:id/respond for officials/admins, PATCH /college-corner/:id/status for author or staff. POST /{posts,comments,confessions,college-corner}/:id/vote with {value:1} or {value:-1}. Repeat to remove. Public contributions affect community scores. Anonymous votes are excluded from those public totals.
+- POST /reports accepts {targetType,targetId,reason,details?}. Target types are post, comment, confession and college_corner. Five open reports hide the target. Moderators and admins use GET /moderation/reports?status=open, PATCH /moderation/reports/:id, POST /moderation/posts/:id/hide or /remove and audited GET /moderation/{posts,comments,confessions,college-corner}/:id/author. Assign roles through the database owner.
+- GET /users/search?q=prefix (2+ characters, 20 results), GET/POST /friends/requests with {userId}, POST /friends/requests/:id/{accept,decline,cancel}, GET /friends or /friends/online and DELETE /friends/:userId. GET/PATCH /profile/me accepts displayName, bio, profilePictureUrl, gamingAvatarUrl, useGamingAvatar, privacy and interestTags on writes. GET /profile/:username, /friends and /badges subpaths respect privacy. GET /users/:username/stats returns scores, gaming rank and badges.
+- GET/POST /conversations with {type,memberIds,name?}, PATCH /conversations/:id, GET/POST /conversations/:id/messages with {content?,mediaUrl?}, POST /conversations/:id/read and /members with {memberIds}, DELETE /conversations/:id/members/:userId. GET /notifications?unreadOnly=true, PATCH /notifications/:id/read and POST /notifications/read-all.
+- GET /leaderboards/{academic,community,gaming,gaming/overall}. Academic ranks verified GPA averages, with scope college, branch or year and optional ref. Campus Elite marks the top 50 college-wide. Other boards use all, weekly or monthly with India calendar cutoffs. Gaming accepts gameId. POST /session/result takes {sessionId,gameId,winnerId,players:[{userId,score,rank,stats}]}. Only the original host can submit the exact handoff roster. Unique ranks start at 1. Results are idempotent by session UUID. Points are 100/60/40/10. The server validates participants and ranks, while the host supplies scores.
+- GET /health and /games are public. Existing /rooms, /matchmaking/quick and handoff contracts remain. Feed, notifications and message pages return items and nextCursor. URL-encode cursor and carry asOf for feeds. Other lists take offset and limit, capped at 50.
+- Socket.IO uses auth.token. Room and RTC events retain their names. Use conversation:join with {conversationId} and message:send with {conversationId,content?,mediaUrl?}. The server checks membership and delivers message:new to current members and notification:new to user rooms. Reconnect after JWT rotation.
 
-## Session handoff contract
+## Operations and acceptance
 
-`POST /api/rooms/:code/start` returns a `SessionHandoff` with the game ID, room code, player summaries, game config, and `connection.mode = "host_authoritative"`. The placeholder screen demonstrates consuming this contract. A future game client can open its own runtime and use the room's signaling channel to negotiate peer connectivity; game state remains on the players' machines.
+The pool allows 25 connections. Redis holds room:{code}, room:{code}:members, userRoom:{id}, game:{id}:rooms, quickmatch:{id}, presence:users and one-hour handoff:{sessionId}. Keys rl:{digest} implement sliding windows. Login and registration each allow 5/minute/IP and 10/hour/email. fail:{digest} locks after ten consecutive failures for 15 minutes. Votes allow 60/minute/user and messages 45/minute/user/conversation. top:{date} lasts 60 seconds, board:{version}:{digest} lasts 30 seconds and boards:version invalidates results. In-process badge and notification jobs are best effort. The Redis socket adapter is active. Before adding replicas enable sticky routing for polling and load-test the shared database and presence behavior.
 
-## Authentication replacement
+Run on a disposable instance. The smoke script creates persistent test accounts, notifications, content and matches. Wait one minute between runs for the IP limits. The extended fixture mode explicitly targets the campuscheck Compose project, seeds extra accounts, sets test roles and adds a verified GPA. Use independent test secrets in apps/server/dist/.env copied from the template, with GATEWAY_PORT=18080 appended.
 
-`POST /api/auth/dev-login` is deliberately a development stub and upserts a username/display name without a password. **REPLACE WITH COLLEGE EMAIL OAUTH** before using this for real students. Keep the same `PlayerSummary` shape and JWT verification boundary so the lobby UI and room APIs do not need to change.
+```sh
+npm ci --prefix apps/server
+npm ci --prefix apps/web
+npm --prefix apps/server run build
+npm --prefix apps/server test
+# Basic checks against the configured BASE_URL (default localhost:8080)
+bash scripts/smoke-test.sh
+# Full isolated acceptance run
+docker compose --env-file apps/server/dist/.env -p campuscheck up -d --build --wait
+node apps/server/tests/smoke.mjs http://127.0.0.1:18080 --fixtures
+docker compose --env-file apps/server/dist/.env -p campuscheck exec -T postgres psql -U arcade -d campus_arcade < apps/server/tests/plans.sql
+docker compose --env-file apps/server/dist/.env -p campuscheck down
+```
 
-## Growth path
-
-The MVP uses one Node process, Redis TTL keys and Postgres. If the live user target grows beyond a single process, add the Socket.IO Redis adapter and reconcile presence indexes across instances before scaling horizontally; no microservices or game-state server are required for this lobby.
+The suite checks email rejection, JWT rotation and reuse, anonymous author filtering, votes, privacy, requests, member removal, realtime chat, socket rejection, origin enforcement, room handoff, quick matchmaking, result replay and rankings. Fixture mode also checks privileged access, automatic confession hiding, official replies, Campus Elite and rate limits. Review the six EXPLAIN plans with representative traffic before capacity planning.

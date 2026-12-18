@@ -16,6 +16,7 @@ export function createGame(players:Array<Pick<Player,"id"|"username"|"displayNam
  let state={tick:0,snakes,food:[] as Food[],winnerId:null as string|null};let x=seed>>>0;const rand=()=>{x=(1664525*x+1013904223)>>>0;return x/4294967296;};state.food=Array.from({length:115},(_,i)=>({id:`orb-${i}`,x:80+rand()*(WORLD.width-160),y:80+rand()*(WORLD.height-160),color:PALETTE[Math.floor(rand()*PALETTE.length)]!,value:1,phase:rand()*Math.PI*2}));return state;
 }
 export function stepGame(state:GameState,inputs:Record<string,PlayerInput>,dt:number,aiIds:string[]=[]):GameState{
+ if(state.winnerId)return state;
  // Snake history points and food entries are immutable. Copy only the arrays
  // that this tick can change instead of cloning hundreds of objects per frame.
  const out:GameState={tick:state.tick+1,snakes:state.snakes.map(s=>({...s,body:s.body.slice()})),food:state.food.slice(),winnerId:state.winnerId};const step=clamp(dt,0,0.05);
@@ -23,6 +24,11 @@ export function stepGame(state:GameState,inputs:Record<string,PlayerInput>,dt:nu
   snake.angle+=clamp(wrapAngle(input.angle-snake.angle),-4.5*step,4.5*step);snake.boosting=input.boost&&snake.energy>1&&snake.score>1;snake.energy=clamp(snake.energy+(snake.boosting?-27:15)*step,0,100);const speed=snake.boosting?212:142;const head=snake.body[0]!;const next={x:head.x+Math.cos(snake.angle)*speed*step,y:head.y+Math.sin(snake.angle)*speed*step};snake.body.unshift(next);const targetLength=38+Math.min(260,snake.score*5);if(snake.body.length>targetLength)snake.body.length=targetLength;
   if(next.x<22||next.y<22||next.x>WORLD.width-22||next.y>WORLD.height-22)snake.alive=false;
   if(snake.alive){for(const other of out.snakes){if(!other.alive)continue;const start=other.id===snake.id?10:8;for(let i=start;i<other.body.length;i+=2){const p=other.body[i]!;if(Math.hypot(p.x-next.x,p.y-next.y)<15){snake.alive=false;break;}}if(!snake.alive)break;}}
+  if(!snake.alive){
+   const dropCount=Math.min(32,Math.ceil(snake.body.length/8));
+   const stride=Math.max(1,Math.floor(snake.body.length/dropCount));
+   for(let i=0;i<dropCount;i++){const point=snake.body[Math.min(snake.body.length-1,i*stride)]!;out.food.push({id:`drop-${out.tick}-${snake.id}-${i}`,x:point.x,y:point.y,color:snake.color,value:Math.max(1,Math.floor(stride/18)),phase:(i*2.399)%Math.PI*2});}
+  }
   if(snake.alive){const eaten=out.food.findIndex(f=>Math.hypot(f.x-next.x,f.y-next.y)<23);if(eaten>=0){snake.score+=out.food[eaten]!.value;const f=out.food[eaten]!;out.food[eaten]={id:`orb-${out.tick}-${snake.id}`,x:48+Math.random()*(WORLD.width-96),y:48+Math.random()*(WORLD.height-96),color:f.color,value:1,phase:Math.random()*Math.PI*2};}}
  }
  const alive=out.snakes.filter(s=>s.alive);out.winnerId=alive.length===1&&out.snakes.length>1?alive[0]!.id:null;return out;
