@@ -284,3 +284,76 @@ To keep `main` clean and isolate game development:
 | **`games`** | Dedicated branch for Campus Arcade and multiplayer game development. |
 | **`priyanshumishra0323`** | Restricted to committing and pushing **only** to the `games` branch. Direct pushes to `main` or creating/pushing to any other branch are disallowed. |
 | **Merging to `main`** | All changes from `games` must be submitted via a **Pull Request** and approved by `Hrishabh7664` before merging. |
+
+---
+
+# Campus Arcade: Common Gaming Lobby MVP
+
+The arcade lobby is the first runnable vertical slice of CampusVerse. It coordinates identity, presence, room membership, matchmaking and session handoff. The server does **not** simulate or persist game state; each future game will run on the players' own devices.
+
+## Architecture
+
+```text
+Browser (React + Vite static build)
+    ï¿½  REST + Socket.IO (same public URL)
+    ?
+Nginx gateway :8080 ---------------? static web service
+    ï¿½ /api/* and /socket.io/*
+    ?
+Fastify + Socket.IO :3000
+    +-- Redis 7: expiring rooms, membership indexes, presence, quick match
+    +-- Postgres 16: dev user identities
+```
+
+There is one Node server process. The server relays lobby events and RTC signaling; it never handles gameplay packets beyond relaying the future signaling payload.
+
+## Run locally with Docker
+
+1. Copy `.env.example` to `.env`. Set a long random `JWT_SECRET`. If you change `POSTGRES_PASSWORD`, update the password in `DATABASE_URL` to match.
+2. Start the stack:
+
+   ```sh
+   docker compose up --build
+   ```
+
+3. Open [http://localhost:8080](http://localhost:8080) and sign in with a dev handle such as `arjun`.
+
+Docker Compose starts the gateway, static frontend, Fastify/Socket.IO server, Redis and Postgres. The database schema is initialized on the first start. To reset development data, stop the stack and remove the `postgres-data` volume.
+
+## Cross-machine testing
+
+Set `PUBLIC_URL` in `.env` to the host machine's reachable address, such as `http://192.168.1.10:8080`, then rebuild/restart the stack with `docker compose up --build`. Allow inbound TCP traffic on port 8080 on the host firewall. Devices on the same network should open that address; the web client uses the same public URL for REST and Socket.IO. For an internet test, use a publicly reachable HTTPS URL and configure TLS at the gateway/load balancer.
+
+## Manual acceptance flow
+
+1. Open the lobby in two browser profiles and sign in as `arjun` and `priya`; presence and room lists update over Socket.IO without polling.
+2. Create a Slither public room as Arjun. Priya should see the room appear live and join it from the card or with its six-character code.
+3. Toggle ready as Priya. Arjun should see the updated badge, start the match, and both clients should reach the placeholder handoff screen.
+4. Return to the lobby and verify the room is cleaned up. Create a private room and confirm it does not appear in public lists but joins by code.
+5. Use Quick Match for Tank Wars from both profiles; the second player should join the first open room.
+6. For cross-machine testing, follow the `PUBLIC_URL` instructions above. Check the browser network panel while idle; there should be no periodic REST requests.
+
+A curl smoke script is included at `scripts/smoke-test.sh` for health, registry, dev login, room creation, single-player dev handoff, and cleanup.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PUBLIC_URL` | `http://localhost:8080` | Public client/socket origin. Leave unset for same-origin local access; use the LAN/public address for remote devices. |
+| `JWT_SECRET` | Development-only fallback | JWT signing secret. Set a unique long secret before sharing the service. |
+| `DATABASE_URL` | `postgres://arcade:arcade@postgres:5432/campus_arcade` | Postgres connection string. |
+| `REDIS_URL` | `redis://redis:6379` | Redis connection string. |
+| `PORT` | `3000` | Fastify listener port inside the container. |
+| `POSTGRES_PASSWORD` | `arcade` | Compose's local Postgres password. |
+
+## Session handoff contract
+
+`POST /api/rooms/:code/start` returns a `SessionHandoff` with the game ID, room code, player summaries, game config, and `connection.mode = "host_authoritative"`. The placeholder screen demonstrates consuming this contract. A future game client can open its own runtime and use the room's signaling channel to negotiate peer connectivity; game state remains on the players' machines.
+
+## Authentication replacement
+
+`POST /api/auth/dev-login` is deliberately a development stub and upserts a username/display name without a password. **REPLACE WITH COLLEGE EMAIL OAUTH** before using this for real students. Keep the same `PlayerSummary` shape and JWT verification boundary so the lobby UI and room APIs do not need to change.
+
+## Growth path
+
+The MVP uses one Node process, Redis TTL keys and Postgres. If the live user target grows beyond a single process, add the Socket.IO Redis adapter and reconcile presence indexes across instances before scaling horizontally; no microservices or game-state server are required for this lobby.
