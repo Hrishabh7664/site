@@ -1,0 +1,36 @@
+name: Guardrails
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install package dependencies
+        run: |
+          npm ci --prefix apps/server
+          npm ci --prefix apps/web
+          npm ci --prefix apps/games/slither
+      - name: Lint agent instructions and links
+        run: |
+          python -m pip install --disable-pip-version-check rulesmd-lint==0.1.1
+          rulesmd-lint check --root . --max-tokens 2000 --max-lines 250 --strict
+      - name: Check dependency direction
+        run: node scripts/check-dependency-direction.mjs
+      - name: Build backend
+        run: npm --prefix apps/server run build
+      - name: Build web app
+        run: npm --prefix apps/web run build
+      - name: Build Slither app
+        run: npm --prefix apps/games/slither run build
+      - name: Report unavailable package checks
+        run: echo "Package lint and test scripts are not defined in the current manifests."
