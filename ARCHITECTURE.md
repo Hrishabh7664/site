@@ -1,0 +1,45 @@
+# Architecture status
+
+Status labels describe evidence in this checkout at `e020f9d`; they are not roadmap promises.
+
+## Domain map
+
+| Domain | Status | Evidence |
+| --- | --- | --- |
+| Auth | verified (development login only) | `apps/server/src/index.ts`: `/api/auth/dev-login`, JWT, `/api/me` |
+| Campus feed | provisional | Described in `README.md`; no feed routes or tables found |
+| Discussion forums | provisional | Described in `README.md`; no forum routes or tables found |
+| College Corner | provisional | Described in `README.md`; no related routes or tables found |
+| Confessions | provisional | Described in `README.md`; no related routes or tables found |
+| Friendships | provisional | Described in `README.md`; no related routes or tables found |
+| Conversations | provisional | Described in `README.md`; no related routes or tables found |
+| Leaderboards | provisional | Described in `README.md`; `/api/session/result` is explicitly not implemented |
+| Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |
+| Tournaments | provisional | Described in `README.md`; no tournament route, table, or module found |
+
+## Runtime and dependency direction
+
+**verified:** The API composition root in `apps/server/src/index.ts` constructs Fastify and Socket.IO, registers routes and handlers, and uses `db/clients.ts` plus `services/roomService.ts`. The room service uses Redis directly. The web client keeps HTTP, Socket.IO, and lobby state in `apps/web/src/services/`; React pages and components consume those services. Slither has its own game model and a peer session.
+
+There is no implemented Types → Config → Repo → Service → Runtime → UI stack or explicit provider seam. Database access is direct from the service and API composition root. The proposed provider seam and deeper layer boundaries are **provisional**. The enforced boundary check currently prevents direct source imports between the three app packages; it does not claim to validate an internal layer stack.
+
+## Socket.IO contract
+
+**verified:** No custom namespace is configured; handlers use the default namespace. Server-authenticated connections use `handshake.auth.token`.
+
+| Direction | Events |
+| --- | --- |
+| Client → server | `room:subscribe` `{code}`, `room:unsubscribe` `{code}`, `rtc:signal` `{code,targetUserId,signal}` |
+| Server → client | `presence:update`, `room:created`, `room:removed`, `room:state`, `room:closed`, `match:starting`, `rtc:signal` |
+
+The lobby coordinates rooms and relays WebRTC signaling; it does not simulate game state. The Slither host runs the game model in its browser and peers exchange game state through the peer session. This is **verified** in `apps/games/slither/src/GameCanvas.tsx` and `apps/games/slither/src/net/peerSession.ts`.
+
+## Result trust and tournament isolation
+
+**verified:** `/api/session/result` responds with HTTP 501 and `NOT_IMPLEMENTED`. Room start requires the host and returns a `host_authoritative` handoff. The server does not validate match results or persist leaderboards in this checkout. README claims about validated results are **stale** for this revision.
+
+Tournament isolation from a social core is **provisional** because neither a tournament module nor a social core exists here. Do not infer winner-advance, admin gates, or a tournament trust model from README plans.
+
+## Data ownership and migrations
+
+**verified:** `apps/server/src/db/schema.sql` creates only `users`. `apps/server/src/services/roomService.ts` owns room lifecycle operations and stores room, membership, presence, and matchmaking state in Redis. PostgreSQL access is created in `apps/server/src/db/clients.ts`. No migration directory or migration runner exists in this revision. Table ownership beyond `users` is **provisional**.
