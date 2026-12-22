@@ -1,0 +1,64 @@
+# Destructive local commands require an explicit approval decision.
+prefix_rule(
+    pattern = ["docker", "compose", "down", "-v"],
+    decision = "prompt",
+    justification = "This removes Docker volumes and may erase local database data.",
+    match = ["docker compose down -v", ["docker", "compose", "down", "-v"]],
+    not_match = ["docker compose down"],
+)
+
+prefix_rule(
+    pattern = ["docker", "volume", "rm"],
+    decision = "prompt",
+    justification = "Removing Docker volumes can permanently erase local state.",
+    match = ["docker volume rm campus-data"],
+    not_match = ["docker volume ls"],
+)
+
+prefix_rule(
+    pattern = ["dropdb"],
+    decision = "prompt",
+    justification = "Dropping a database destroys its data.",
+    match = ["dropdb campus"],
+    not_match = ["createdb campus"],
+)
+
+prefix_rule(
+    pattern = ["psql", ["-c", "--command"]],
+    decision = "prompt",
+    justification = "Review SQL passed directly to psql for destructive database operations.",
+    match = ["psql -c 'DROP DATABASE campus'", "psql --command 'TRUNCATE users'"],
+    not_match = ["psql --version"],
+)
+
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f"]],
+    decision = "prompt",
+    justification = "Force-pushing can overwrite remote history.",
+    match = ["git push --force origin topic", "git push -f origin topic"],
+    not_match = ["git push origin topic"],
+)
+
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "prompt",
+    justification = "A hard reset discards uncommitted changes.",
+    match = ["git reset --hard HEAD~1"],
+    not_match = ["git reset --soft HEAD~1"],
+)
+
+prefix_rule(
+    pattern = ["git", "clean", "-fdx"],
+    decision = "prompt",
+    justification = "This deletes untracked and ignored files from the worktree.",
+    match = ["git clean -fdx"],
+    not_match = ["git clean -ndx"],
+)
+
+prefix_rule(
+    pattern = ["rm", "-rf"],
+    decision = "prompt",
+    justification = "Recursive forced deletion requires checking that the target stays inside the workspace.",
+    match = ["rm -rf ./build"],
+    not_match = ["rm -r ./build"],
+)
