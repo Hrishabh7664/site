@@ -1,19 +1,19 @@
 # ADR-002: Auth scope and account storage
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
-This revision implements `/api/auth/dev-login`, storing username, display name, avatar URL, and flair in PostgreSQL and issuing a seven-day JWT. README describes domain-locked OTP auth, which is not implemented here.
+The landing page previously displayed a mock OTP screen and the arcade used `/api/auth/dev-login`. Password account code from `613baee` provided an existing foundation.
 
 ## Decision
 
-No production authentication decision is recorded. Options to evaluate include retaining development login for local use, adding domain-verified OTP, or using another verified identity provider. Decide session and refresh-token storage with that choice.
+Use server-validated college email format and password signup/login, Argon2id hashing, short-lived access JWTs, and database-backed rotating refresh sessions. The web and arcade share one token. OTP is not implemented. See [auth details](../auth.md).
 
 ## Consequences
 
-Do not describe accounts as verified students or implement a production auth flow based on this proposal.
+Email format is checked but mailbox ownership is not verified. Deployments requiring proof of email ownership must add it before making that claim.
 
 ## Verification
 
-Current behavior: `apps/server/src/index.ts` and `apps/server/src/db/schema.sql`. OTP behavior is unimplemented in this checkout.
+`apps/server/src/auth.ts`, `apps/server/src/index.ts`, `apps/server/migrations/`, and `apps/web/src/App.tsx`.

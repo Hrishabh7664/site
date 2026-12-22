@@ -1,0 +1,1 @@
+{"version":"7","dialect":"postgresql","entries":[{"idx":0,"version":"7","when":1766420000000,"tag":"0001_auth","breakpoints":true},{"idx":1,"version":"7","when":1797500000001,"tag":"0002_unified_auth","breakpoints":true}]}

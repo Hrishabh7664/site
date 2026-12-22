@@ -2,7 +2,7 @@
 
 ## Current phase and acceptance gate
 
-**Verified phase:** Arcade lobby MVP with host-authoritative Slither handoff. Current gate: development login → presence → public/private room create or join → ready → host start → Slither handoff. A persisted result and leaderboard are not in this gate: `/api/session/result` returns 501.
+**Verified phase:** Account signup/login and arcade lobby MVP with host-authoritative Slither handoff. Current gate: college-format email/password signup or login → session → presence → public/private room create or join → ready → host start → Slither handoff. A persisted result and leaderboard are not in this gate: `/api/session/result` returns 501.
 
 ## Ordered work
 
@@ -14,7 +14,7 @@
 ## Out of scope this session
 
 - Social feeds, forums, confessions, College Corner, friendships, conversations, and leaderboards.
-- Email/OTP student verification and production session storage.
+- Email ownership or OTP verification.
 - Tournament behavior, result persistence, game scoring validation, and product feature changes.
 - Pushing the branch or modifying application code.
 

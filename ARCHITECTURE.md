@@ -6,7 +6,7 @@ Status labels describe evidence in this checkout at `e020f9d`; they are not road
 
 | Domain | Status | Evidence |
 | --- | --- | --- |
-| Auth | verified (development login only) | `apps/server/src/index.ts`: `/api/auth/dev-login`, JWT, `/api/me` |
+| Auth | verified (password signup/login) | `apps/server/src/auth.ts`: account, refresh and profile routes; `apps/server/src/index.ts`: JWT and socket checks |
 | Campus feed | provisional | Described in `README.md`; no feed routes or tables found |
 | Discussion forums | provisional | Described in `README.md`; no forum routes or tables found |
 | College Corner | provisional | Described in `README.md`; no related routes or tables found |
@@ -42,4 +42,4 @@ Tournament isolation from a social core is **provisional** because neither a tou
 
 ## Data ownership and migrations
 
-**verified:** `apps/server/src/db/schema.sql` creates only `users`. `apps/server/src/services/roomService.ts` owns room lifecycle operations and stores room, membership, presence, and matchmaking state in Redis. PostgreSQL access is created in `apps/server/src/db/clients.ts`. No migration directory or migration runner exists in this revision. Table ownership beyond `users` is **provisional**.
+**verified:** `apps/server/src/db/schema.sql` bootstraps `users`; `apps/server/migrations/` and `apps/server/src/db/migrate.ts` add account fields and `user_sessions`. `apps/server/src/auth.ts` owns account and session access. `apps/server/src/services/roomService.ts` owns room lifecycle operations and stores room, membership, presence, and matchmaking state in Redis. PostgreSQL access is created in `apps/server/src/db/clients.ts`.

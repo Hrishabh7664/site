@@ -1,0 +1,9 @@
+# Account and arcade session
+
+The landing page signs up or logs in a student with a strict lowercase college email and password. The server validates the email shape and the branch allowlist in `apps/server/src/auth.ts`. Passwords use Argon2id with the parameters carried from commit `613baee`. Signup stores `name`, `visible_name`, derived first/last name, branch, and admission year. Public arcade payloads use the visible name and an ID-based alias; the real name and email stay out of room payloads.
+
+The server returns a 15-minute JWT access token and sets a seven-day HttpOnly SameSite=Strict refresh cookie. The web app stores the access token as `campus_session_token`, sends it as a Bearer token for HTTP and as `auth.token` for Socket.IO, and attempts cookie refresh on reload or expiry. The embedded Slither handoff forwards that same token. The cookie is Secure when `NODE_ENV=production`; local HTTP Compose runs the API with `NODE_ENV=development`.
+
+`POST /api/auth/dev-login` is removed. Room, matchmaking, and signaling authorization remain tied to the verified user ID and active session. A missing `name` or `visible_name` triggers the profile completion form before arcade entry. `username` remains in the database for compatibility; responses expose a generated `student_` alias instead.
+
+The migration sequence starts from the repository's `schema.sql`. `0001_auth.sql` removes legacy dev-login users, renames `display_name` to `visible_name`, and creates account/session columns. `0002_unified_auth.sql` also handles local databases previously migrated by commit `613baee`: it preserves those password accounts and sessions, fills the new public/account columns, and leaves their other tables intact. Migrations run before the server in Compose. Back up any database before applying schema changes outside a disposable local environment.

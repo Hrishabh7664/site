@@ -35,12 +35,15 @@ services:
   server:
     build: ./apps/server
     environment:
+      NODE_ENV: development
       PORT: 3000
       JWT_SECRET: ${JWT_SECRET:-development-only-change-me}
       DATABASE_URL: ${DATABASE_URL:-postgres://arcade:arcade@postgres:5432/campus_arcade}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       postgres:
@@ -53,6 +56,16 @@ services:
       timeout: 5s
       retries: 8
     restart: unless-stopped
+
+  migrate:
+    build: ./apps/server
+    command: ["npm", "run", "migrate"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://arcade:arcade@postgres:5432/campus_arcade}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   redis:
     image: redis:7-alpine
