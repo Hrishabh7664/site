@@ -1,0 +1,7 @@
+# Phase 1 database
+
+`apps/server/migrations/` is the authoritative schema history. `0000_baseline.sql` creates the legacy `users` base table on an empty PostgreSQL database. `0001_auth.sql` and `0002_unified_auth.sql` reconcile account and session columns. `0003_auth_security.sql` adds verification and recovery. `0004_profiles.sql` and `0005_academic_year.sql` add profile constraints. `0006_communities.sql` adds communities and membership constraints. The Compose `migrate` service applies these files before the API starts. The old `apps/server/src/db/schema.sql` is retained for historical reference and is no longer mounted by Compose.
+
+`0006` seeds only functional campus, branch, and admission-year community defaults. Disposable test accounts are created by integration and browser tests, separately from production migrations. Academic memberships for verified or approved accounts are backfilled by `0006` and assigned on future verification.
+
+On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.

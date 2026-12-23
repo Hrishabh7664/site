@@ -5,6 +5,7 @@ import cookie from "@fastify/cookie";
 import { authRoutes, session } from "./auth.js";
 import { jwtSecret } from "./config.js";
 import { profileRoutes } from "./profile.js";
+import { communityRoutes } from "./community.js";
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
@@ -12,7 +13,7 @@ import { createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, pres
 
 const app=Fastify({logger:true});
 const port=Number(process.env.PORT??3000); const secret=jwtSecret;
-await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); profileRoutes(app);
+await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); profileRoutes(app); communityRoutes(app);
 const io=new Server(app.server,{cors:{origin:true}}); setIO(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
 app.decorateRequest("player", null as unknown as PlayerSummary);

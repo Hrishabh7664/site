@@ -6,6 +6,7 @@ import type { PoolClient } from "pg";
 import { pool, redis } from "./db/clients.js";
 import { challengeSecret, collegeDomains, jwtSecret } from "./config.js";
 import { mailer } from "./services/mailer.js";
+import { autoJoinDefaults } from "./services/communityService.js";
 
 export const branches = ["it", "ce", "extc", "mech", "civil", "electrical", "aids", "ecs"] as const;
 const emailPattern = /^([a-z][a-z0-9]*)\.([a-z][a-z0-9]*)_([a-z]+)_(20\d{2})@([a-z0-9.-]+)$/;
@@ -71,7 +72,7 @@ export async function session(app: FastifyInstance, request: FastifyRequest): Pr
 }
 export function authRoutes(app: FastifyInstance) {
   app.post("/api/auth/register", async (request, reply) => {
-    if (await limited(request, reply, "register", "ip", 8, 3600)) return;
+    if (await limited(request, reply, "register", "ip", 30, 3600)) return;
     const parsed = z.object({ email: z.string(), password: passwordRule, name: nameRule, visibleName: visibleRule }).safeParse(request.body);
     if (!parsed.success) {
       const field = parsed.error.issues[0]?.path[0]?.toString() ?? "input";
@@ -117,13 +118,14 @@ export function authRoutes(app: FastifyInstance) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const found = await client.query("SELECT id FROM users WHERE email=$1 FOR UPDATE", [parsed.data.email]);
+      const found = await client.query("SELECT id,branch,admission_year FROM users WHERE email=$1 FOR UPDATE", [parsed.data.email]);
       const user = found.rows[0];
       if (!user || !await consumeChallenge(user.id, "verify_email", parsed.data.code, client)) {
         await client.query("COMMIT");
         return error(reply, 400, "INVALID_OR_EXPIRED_CODE");
       }
       await client.query("UPDATE users SET email_verified_at=now() WHERE id=$1", [user.id]);
+      await autoJoinDefaults(user.id, user.branch, user.admission_year, client);
       const account = await client.query(selectAccount, [user.id]);
       const result = await issue(app, reply, account.rows[0], randomUUID(), client);
       await client.query("COMMIT");

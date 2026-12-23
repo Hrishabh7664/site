@@ -1,0 +1,11 @@
+# Phase 1 API
+
+All account, profile, and community routes are under `/api`. Authenticated routes accept the access token in `Authorization: Bearer <token>`. The browser client also uses the rotating refresh cookie. See [auth.md](auth.md), [profiles.md](profiles.md), and [communities.md](communities.md) for access and privacy rules.
+
+| Area | Routes |
+| --- | --- |
+| Authentication | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/verification/confirm`, `/auth/verification/resend`, `/auth/recovery/request`, `/auth/recovery/complete`; `PATCH /auth/me` |
+| Profiles | `GET /profile/me`, `PATCH /profile/me`, `GET /profile/:userId`, `GET /profile/search?q=` |
+| Communities | `GET /communities`, `POST /communities`, `GET /communities/:slug`, `POST /communities/:slug/join`, `POST /communities/:slug/leave`, `GET /communities/:slug/members`, `PATCH /communities/:slug`, `PATCH /communities/:slug/members/:userId`, `POST /communities/:slug/invite` |
+
+Validation failures and authorization failures return an `error` object with `code` and `message`. Integration tests in `apps/server/tests` exercise request bodies, authorization, and response shapes. The Socket.IO arcade handshake uses the same access token as the website.

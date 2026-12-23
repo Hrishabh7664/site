@@ -5,3 +5,5 @@ dist/
 *.tsbuildinfo
 backups/
 .npm-cache/
+playwright-report/
+test-results/

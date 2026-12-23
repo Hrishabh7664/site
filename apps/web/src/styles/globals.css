@@ -34,3 +34,20 @@
 .profile-form .profile-check{display:flex;align-items:center}
 .profile-form button{justify-self:start;padding:.7rem 1rem;border:0;border-radius:.6rem;background:var(--accent);color:var(--page);cursor:pointer}
 @media(max-width:650px){.profile-search{width:9rem}.profile-card{flex-direction:column}.profile-form{padding:1rem}.profile-heading{display:block}}
+.community-page{max-width:75rem;overflow-wrap:anywhere}
+.community-heading{margin-bottom:1.5rem}
+.community-filters{display:flex;gap:1rem;flex-wrap:wrap;margin:1rem 0}
+.community-filters label,.community-create label{display:grid;gap:.35rem;min-width:0}
+.community-filters input,.community-filters select,.community-create input,.community-create select,.community-create textarea{max-width:100%;min-width:0;padding:.65rem;border:1px solid var(--line);border-radius:.6rem;background:var(--page);color:var(--ink);font:inherit}
+.community-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}
+.community-card,.community-create,.community-placeholder{display:grid;gap:.7rem;min-width:0;padding:1.25rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--chrome)}
+.community-card a{color:var(--ink);text-decoration:none}
+.community-card button,.community-create button{justify-self:start;padding:.6rem 1rem;border:1px solid var(--line);border-radius:.6rem;background:var(--accent);color:var(--page);cursor:pointer}
+.community-card button:disabled,.community-create button:disabled{opacity:.55;cursor:not-allowed}
+.community-create{max-width:38rem;margin-top:2rem}
+.community-create textarea{min-height:6rem;resize:vertical}
+.community-member-list{display:grid;gap:.4rem;margin:1rem 0}
+.community-member-list a{display:flex;justify-content:space-between;gap:1rem;padding:.6rem;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}
+.community-error{padding:1rem;border:1px solid #b44;border-radius:.6rem}
+.community-skeleton{min-height:12rem;padding:2rem;border-radius:var(--radius);background:var(--accent-soft)}
+@media(max-width:650px){.community-filters{display:grid}.community-card,.community-create{padding:1rem}}
