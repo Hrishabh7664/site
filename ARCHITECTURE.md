@@ -6,7 +6,7 @@ Status labels describe evidence in this checkout at `e020f9d`; they are not road
 
 | Domain | Status | Evidence |
 | --- | --- | --- |
-| Auth | verified (password signup/login) | `apps/server/src/auth.ts`: account, refresh and profile routes; `apps/server/src/index.ts`: JWT and socket checks |
+| Auth | verified (password signup/login and email code flow) | `apps/server/src/auth.ts`: signup, verification, recovery, session routes; `apps/server/src/index.ts`: JWT and socket checks |
 | Campus feed | provisional | Described in `README.md`; no feed routes or tables found |
 | Discussion forums | provisional | Described in `README.md`; no forum routes or tables found |
 | College Corner | provisional | Described in `README.md`; no related routes or tables found |

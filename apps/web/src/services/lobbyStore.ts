@@ -7,7 +7,7 @@ type User=SessionUser & {displayName:string};
 type Presence={totalOnline:number;onlineByGame:Record<string,number>;activeMatches:number};
 type LobbyState={
   user:User|null;games:Game[];rooms:Record<string,RoomSummary[]>;presence:Presence;room:Room|null;handoff:Handoff|null;notice:string;
-  initialize:()=>Promise<void>;login:(email:string,password:string)=>Promise<void>;register:(body:{email:string;password:string;name:string;visibleName:string})=>Promise<void>;completeProfile:(name:string,visibleName:string)=>Promise<void>;logout:()=>void;refreshRooms:()=>Promise<void>;enterRoom:(room:Room)=>void;createRoom:(input:unknown)=>Promise<void>;joinRoom:(code:string)=>Promise<void>;quickMatch:(gameId:string)=>Promise<void>;leaveRoom:()=>Promise<void>;returnToLobby:()=>Promise<void>;toggleReady:()=>Promise<void>;startMatch:()=>Promise<void>;clearNotice:()=>void;
+  initialize:()=>Promise<void>;login:(email:string,password:string)=>Promise<void>;completeProfile:(name:string,visibleName:string)=>Promise<void>;logout:()=>void;refreshRooms:()=>Promise<void>;enterRoom:(room:Room)=>void;createRoom:(input:unknown)=>Promise<void>;joinRoom:(code:string)=>Promise<void>;quickMatch:(gameId:string)=>Promise<void>;leaveRoom:()=>Promise<void>;returnToLobby:()=>Promise<void>;toggleReady:()=>Promise<void>;startMatch:()=>Promise<void>;clearNotice:()=>void;
 };
 const emptyPresence:Presence={totalOnline:0,onlineByGame:{},activeMatches:0};
 let boundSocketId:string|undefined;
@@ -18,7 +18,6 @@ export const useLobbyStore=create<LobbyState>((set,get)=>({
   user:null,games:[],rooms:{},presence:emptyPresence,room:null,handoff:null,notice:"",
   initialize:async()=>{try{const games=await api.games();set({games});let user:SessionUser|null=null;try{if(localStorage.getItem(tokenKey))user=await api.me();else user=await refreshSession();}catch{user=await refreshSession();}if(!user){localStorage.removeItem(tokenKey);window.location.replace("/");return;}set({user:player(user)});if(user.name&&user.visibleName){bindSocket(user.id);await fetchRooms(games);}}catch(e){set({notice:(e as Error).message});}},
   login:async(email,password)=>{const result=await api.login(email,password);localStorage.setItem(tokenKey,result.token);set({user:player(result.user)});if(result.user.name&&result.user.visibleName){bindSocket(result.user.id);await get().refreshRooms();}},
-  register:async body=>{const result=await api.register(body);localStorage.setItem(tokenKey,result.token);set({user:player(result.user)});bindSocket(result.user.id);await get().refreshRooms();},
   completeProfile:async(name,visibleName)=>{const user=await api.updateProfile(name,visibleName);set({user:player(user)});bindSocket(user.id);await get().refreshRooms();},
   logout:()=>{void api.logout().catch(()=>{});disconnectSocket();boundSocketId=undefined;localStorage.removeItem(tokenKey);set({user:null,room:null,handoff:null,presence:emptyPresence});},  refreshRooms:async()=>{const {games}=get();if(games.length)await fetchRooms(games);},
   enterRoom:room=>{set({room,handoff:null});connectSocket().emit("room:subscribe",{code:room.code});},

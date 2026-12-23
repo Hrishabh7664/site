@@ -41,11 +41,21 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgres://arcade:arcade@postgres:5432/campus_arcade}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      COLLEGE_EMAIL_DOMAINS: ${COLLEGE_EMAIL_DOMAINS}
+      AUTH_CHALLENGE_SECRET: ${AUTH_CHALLENGE_SECRET:-local-challenge-secret-change-me}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-CampusVerse <no-reply@local.test>}
     depends_on:
       migrate:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      mailpit:
+        condition: service_started
       postgres:
         condition: service_healthy
     expose:
@@ -77,6 +87,14 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"
+    expose:
+      - "1025"
     restart: unless-stopped
 
   postgres:

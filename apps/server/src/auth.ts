@@ -1,15 +1,17 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { hash, verify, Algorithm } from "@node-rs/argon2";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { PoolClient } from "pg";
-import { pool } from "./db/clients.js";
+import { pool, redis } from "./db/clients.js";
+import { challengeSecret, collegeDomains, jwtSecret } from "./config.js";
+import { mailer } from "./services/mailer.js";
 
 export const branches = ["it", "ce", "extc", "mech", "civil", "electrical", "aids", "ecs"] as const;
-const emailPattern = /^([a-z][a-z0-9]*)\.([a-z][a-z0-9]*)_([a-z]+)_(20\d{2})@tsdcem\.ac\.in$/;
+const emailPattern = /^([a-z][a-z0-9]*)\.([a-z][a-z0-9]*)_([a-z]+)_(20\d{2})@([a-z0-9.-]+)$/;
 export function parseCollegeEmail(email: string) {
   const match = emailPattern.exec(email);
-  if (!match || !branches.includes(match[3] as typeof branches[number])) return null;
+  if (!match || !branches.includes(match[3] as typeof branches[number]) || !collegeDomains.includes(match[5]!)) return null;
   return { firstName: match[1]!, lastName: match[2]!, branch: match[3]!, admissionYear: Number(match[4]) };
 }
 export const digest = (value: string) => hash(value, { algorithm: Algorithm.Argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
@@ -21,6 +23,36 @@ const nameRule = z.string().trim().min(2).max(80);
 type Account = { id: string; username: string; name: string | null; visibleName: string | null; avatarUrl: string; flair: string | null };
 const selectAccount = 'SELECT id, (\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username, name, visible_name AS "visibleName", avatar_url AS "avatarUrl", flair FROM users WHERE id=$1';
 const cookie = { path: "/api/auth", httpOnly: true, sameSite: "strict" as const, secure: process.env.NODE_ENV === "production" };
+type Purpose = "verify_email" | "recover_password";
+const challengeHash = (userId: string, purpose: Purpose, code: string) => createHmac("sha256", challengeSecret || jwtSecret).update(`${userId}:${purpose}:${code}`).digest("hex");
+const throttleKey = (value: string) => createHash("sha256").update(value).digest("hex");
+async function limited(request: FastifyRequest, reply: FastifyReply, action: string, identity: string, max: number, seconds: number) {
+  const key = `auth:rate:${action}:${throttleKey(`${request.ip}:${identity}`)}`;
+  const count = await redis.incr(key);
+  if (count === 1) await redis.expire(key, seconds);
+  if (count > max) { reply.code(429).send({ error: { code: "RATE_LIMITED", message: "Please wait before trying again." } }); return true; }
+  return false;
+}
+async function sendChallenge(userId: string, email: string, purpose: Purpose): Promise<"sent" | "cooldown"> {
+  const recent = await pool.query("SELECT 1 FROM auth_challenges WHERE user_id=$1 AND purpose=$2 AND created_at>now()-interval '60 seconds' LIMIT 1", [userId, purpose]);
+  if (recent.rowCount) return "cooldown";
+  const code = String(randomInt(10000000, 100000000));
+  await pool.query("INSERT INTO auth_challenges(user_id,purpose,code_hash,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes')", [userId, purpose, challengeHash(userId, purpose, code)]);
+  await mailer.send(email, purpose === "verify_email" ? "Verify your CampusVerse email" : "Reset your CampusVerse password", `Your CampusVerse code is ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`);
+  return "sent";
+}
+async function consumeChallenge(userId: string, purpose: Purpose, code: string, client: PoolClient) {
+  const found = await client.query("SELECT id,code_hash,expires_at,attempts FROM auth_challenges WHERE user_id=$1 AND purpose=$2 AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1 FOR UPDATE", [userId, purpose]);
+  const row = found.rows[0];
+  if (!row || row.attempts >= 5 || new Date(row.expires_at).getTime() <= Date.now()) return false;
+  const expected = Buffer.from(row.code_hash, "hex"), actual = Buffer.from(challengeHash(userId, purpose, code), "hex");
+  if (!timingSafeEqual(expected, actual)) {
+    await client.query("UPDATE auth_challenges SET attempts=attempts+1 WHERE id=$1", [row.id]);
+    return false;
+  }
+  await client.query("UPDATE auth_challenges SET consumed_at=now() WHERE id=$1", [row.id]);
+  return true;
+}
 
 async function issue(app: FastifyInstance, reply: FastifyReply, account: Account, family = randomUUID(), client?: PoolClient) {
   const sessionId = randomUUID(), secret = randomBytes(64).toString("base64url");
@@ -33,12 +65,13 @@ function error(reply: FastifyReply, status: number, code: string, field?: string
 export async function session(app: FastifyInstance, request: FastifyRequest): Promise<Account | null> {
   try {
     const claims = await request.jwtVerify<{ id?: string; sub?: string; jti: string }>();
-    const result = await pool.query(`${selectAccount} AND EXISTS (SELECT 1 FROM user_sessions s WHERE s.id=$2 AND s.user_id=users.id AND s.revoked_at IS NULL AND s.expires_at>now())`, [claims.id??claims.sub, claims.jti]);
+    const result = await pool.query(`${selectAccount} AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions s WHERE s.id=$2 AND s.user_id=users.id AND s.revoked_at IS NULL AND s.expires_at>now())`, [claims.id??claims.sub, claims.jti]);
     return result.rows[0] ?? null;
   } catch { return null; }
 }
 export function authRoutes(app: FastifyInstance) {
   app.post("/api/auth/register", async (request, reply) => {
+    if (await limited(request, reply, "register", "ip", 8, 3600)) return;
     const parsed = z.object({ email: z.string(), password: passwordRule, name: nameRule, visibleName: visibleRule }).safeParse(request.body);
     if (!parsed.success) {
       const field = parsed.error.issues[0]?.path[0]?.toString() ?? "input";
@@ -52,18 +85,79 @@ export function authRoutes(app: FastifyInstance) {
       const result = await pool.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
         [data.email, username, data.name, student.firstName, student.lastName, student.branch, student.admissionYear, await digest(data.password), data.visibleName, `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(username)}`]);
-      const account = await pool.query(selectAccount, [result.rows[0].id]);
-      return issue(app, reply, account.rows[0]);
+      await sendChallenge(result.rows[0].id, data.email, "verify_email");
+      return reply.code(202).send({ pendingVerification: true, email: data.email });
     } catch (e: any) { if (e?.code === "23505") return error(reply, 409, "ACCOUNT_CONFLICT", "email"); throw e; }
   });
   app.post("/api/auth/login", async (request, reply) => {
     const parsed = z.object({ email: z.string(), password: z.string() }).safeParse(request.body);
     if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
-    const result = await pool.query(`SELECT id,('student_'||left(replace(id::text,'-',''),8)) AS username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair,password_hash FROM users WHERE email=$1`, [parsed.data.email]);
+    if (await limited(request, reply, "login", parsed.data.email, 10, 900)) return;
+    const result = await pool.query(`SELECT id,('student_'||left(replace(id::text,'-',''),8)) AS username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair,password_hash,email_verified_at,access_approved_at FROM users WHERE email=$1`, [parsed.data.email]);
     const row = result.rows[0];
     if (!await verifyCredentials(parsed.data.password, row?.password_hash)) return error(reply, 401, "INVALID_CREDENTIALS");
-    const { password_hash: _, ...account } = row;
+    if (!row.email_verified_at && !row.access_approved_at) return error(reply, 403, "EMAIL_VERIFICATION_REQUIRED");
+    const { password_hash: _, email_verified_at: _verified, access_approved_at: _approved, ...account } = row;
     return issue(app, reply, account);
+  });
+  app.post("/api/auth/verification/resend", async (request, reply) => {
+    const parsed = z.object({ email: z.string() }).safeParse(request.body);
+    if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
+    if (await limited(request, reply, "resend", parsed.data.email, 5, 3600)) return;
+    const found = await pool.query("SELECT id,email_verified_at,access_approved_at FROM users WHERE email=$1", [parsed.data.email]);
+    const user = found.rows[0];
+    if (!user || user.email_verified_at || user.access_approved_at) return { ok: true };
+    if (await sendChallenge(user.id, parsed.data.email, "verify_email") === "cooldown") return error(reply, 429, "RESEND_COOLDOWN");
+    return { ok: true };
+  });
+  app.post("/api/auth/verification/confirm", async (request, reply) => {
+    const parsed = z.object({ email: z.string(), code: z.string().regex(/^\d{8}$/) }).safeParse(request.body);
+    if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_FIELD", "code");
+    if (await limited(request, reply, "verify", parsed.data.email, 12, 900)) return;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const found = await client.query("SELECT id FROM users WHERE email=$1 FOR UPDATE", [parsed.data.email]);
+      const user = found.rows[0];
+      if (!user || !await consumeChallenge(user.id, "verify_email", parsed.data.code, client)) {
+        await client.query("COMMIT");
+        return error(reply, 400, "INVALID_OR_EXPIRED_CODE");
+      }
+      await client.query("UPDATE users SET email_verified_at=now() WHERE id=$1", [user.id]);
+      const account = await client.query(selectAccount, [user.id]);
+      const result = await issue(app, reply, account.rows[0], randomUUID(), client);
+      await client.query("COMMIT");
+      return result;
+    } catch (e) { await client.query("ROLLBACK"); throw e; }
+    finally { client.release(); }
+  });
+  app.post("/api/auth/recovery/request", async (request, reply) => {
+    const parsed = z.object({ email: z.string() }).safeParse(request.body);
+    if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
+    if (await limited(request, reply, "recover", parsed.data.email, 5, 3600)) return;
+    const found = await pool.query("SELECT id FROM users WHERE email=$1", [parsed.data.email]);
+    if (found.rows[0]) await sendChallenge(found.rows[0].id, parsed.data.email, "recover_password");
+    return { ok: true };
+  });
+  app.post("/api/auth/recovery/complete", async (request, reply) => {
+    const parsed = z.object({ email: z.string(), code: z.string().regex(/^\d{8}$/), password: passwordRule }).safeParse(request.body);
+    if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_FIELD", parsed.success ? "email" : parsed.error.issues[0]?.path[0]?.toString());
+    if (await limited(request, reply, "reset", parsed.data.email, 12, 900)) return;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const found = await client.query("SELECT id FROM users WHERE email=$1 FOR UPDATE", [parsed.data.email]);
+      const user = found.rows[0];
+      if (!user || !await consumeChallenge(user.id, "recover_password", parsed.data.code, client)) {
+        await client.query("COMMIT");
+        return error(reply, 400, "INVALID_OR_EXPIRED_CODE");
+      }
+      await client.query("UPDATE users SET password_hash=$2 WHERE id=$1", [user.id, await digest(parsed.data.password)]);
+      await client.query("UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", [user.id]);
+      await client.query("COMMIT");
+      return { ok: true };
+    } catch (e) { await client.query("ROLLBACK"); throw e; }
+    finally { client.release(); }
   });
   app.post("/api/auth/refresh", async (request, reply) => {
     const token = request.cookies.refresh;
@@ -85,7 +179,9 @@ export function authRoutes(app: FastifyInstance) {
     finally { client.release(); }
   });
   app.post("/api/auth/logout", async (request, reply) => {
-    const claims = await request.jwtVerify<{ id?: string; sub?: string; jti: string }>();
+    let claims: { id?: string; sub?: string; jti: string };
+    try { claims = await request.jwtVerify<{ id?: string; sub?: string; jti: string }>(); }
+    catch { return error(reply, 401, "UNAUTHORIZED"); }
     await pool.query("UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND family_id=(SELECT family_id FROM user_sessions WHERE id=$2)", [claims.id??claims.sub, claims.jti]);
     reply.clearCookie("refresh", cookie);
     return { ok: true };

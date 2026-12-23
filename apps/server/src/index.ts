@@ -3,14 +3,14 @@ import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 import cookie from "@fastify/cookie";
 import { authRoutes, session } from "./auth.js";
+import { jwtSecret } from "./config.js";
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
 import { createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
 
 const app=Fastify({logger:true});
-const port=Number(process.env.PORT??3000); const secret=process.env.JWT_SECRET??"development-only-change-me";
-if(process.env.NODE_ENV==="production"&&secret==="development-only-change-me")throw new Error("JWT_SECRET must be configured in production");
+const port=Number(process.env.PORT??3000); const secret=jwtSecret;
 await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app);
 const io=new Server(app.server,{cors:{origin:true}}); setIO(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
@@ -37,7 +37,7 @@ app.setErrorHandler((error,_req,reply)=>{app.log.error(error);reply.code(500).se
 await redis.del("presence:users");
 const userSockets=new Map<string,Set<string>>(); let presenceTimer:NodeJS.Timeout|undefined;
 async function broadcastPresence(){clearTimeout(presenceTimer);presenceTimer=setTimeout(async()=>{io.emit("presence:update",await presenceSnapshot());},1000);}
-io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id?:string;sub?:string;jti:string}>(token);const result=await pool.query('SELECT id,(\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username,name,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users WHERE id=$1 AND EXISTS (SELECT 1 FROM user_sessions WHERE id=$2 AND user_id=users.id AND revoked_at IS NULL AND expires_at>now())',[claims.id??claims.sub,claims.jti]);const account=result.rows[0];if(!account?.name||!account?.displayName)throw new Error();delete account.name;socket.data.user=account as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
+io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id?:string;sub?:string;jti:string}>(token);const result=await pool.query('SELECT id,(\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username,name,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions WHERE id=$2 AND user_id=users.id AND revoked_at IS NULL AND expires_at>now())',[claims.id??claims.sub,claims.jti]);const account=result.rows[0];if(!account?.name||!account?.displayName)throw new Error();delete account.name;socket.data.user=account as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
 io.on("connection",async socket=>{const user=socket.data.user as PlayerSummary;socket.join(`user:${user.id}`);const sockets=userSockets.get(user.id)??new Set<string>();sockets.add(socket.id);userSockets.set(user.id,sockets);if(sockets.size===1)await redis.multi().sadd("presence:users",user.id).expire("presence:users",86400).exec();await broadcastPresence();
  socket.on("room:subscribe",async({code}:{code:string})=>{const room=await getRoom(String(code).toUpperCase());if(!room?.players.some(p=>p.id===user.id))return;socket.join(`room:${room.code}`);socket.emit("room:state",room);});socket.on("room:unsubscribe",({code}:{code:string})=>socket.leave(`room:${String(code).toUpperCase()}`));socket.on("rtc:signal",async({code,targetUserId,signal}:{code:string;targetUserId:string;signal:unknown})=>{const room=await getRoom(String(code).toUpperCase());if(room?.players.some(p=>p.id===user.id)&&room.players.some(p=>p.id===targetUserId))io.to(`user:${targetUserId}`).emit("rtc:signal",{fromUserId:user.id,signal});});
  socket.on("disconnect",async()=>{const current=userSockets.get(user.id);current?.delete(socket.id);if(!current?.size){userSockets.delete(user.id);await redis.srem("presence:users",user.id);await leaveCurrent(user.id);}await broadcastPresence();});
