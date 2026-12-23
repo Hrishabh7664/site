@@ -9,8 +9,8 @@ Status labels describe evidence in this checkout at `e020f9d`; they are not road
 | Auth | verified (password signup/login and email code flow) | `apps/server/src/auth.ts`: signup, verification, recovery, session routes; `apps/server/src/index.ts`: JWT and socket checks |
 | Profiles | verified (API and web profile pages) | `apps/server/src/profile.ts`, `apps/server/migrations/0004_profiles.sql`, `apps/web/src/components/profile/` |
 | Communities | verified (API and web community pages) | `apps/server/src/community.ts`, `apps/server/src/services/communityService.ts`, `apps/server/migrations/0006_communities.sql` |
-| Campus feed | provisional | Described in `README.md`; no feed routes or tables found |
-| Discussion forums | provisional | Described in `README.md`; no forum routes or tables found |
+| Campus feed | verified locally (posts and comments) | `apps/server/src/posts.ts`, `apps/server/migrations/0007_social_posts.sql`, `apps/web/src/components/feed/FeedPage.tsx` |
+| Discussion forums | verified locally (community-scoped posts) | Community pages use the same feed routes, membership checks, and post records |
 | College Corner | provisional | Described in `README.md`; no related routes or tables found |
 | Confessions | provisional | Described in `README.md`; no related routes or tables found |
 | Friendships | provisional | Described in `README.md`; no related routes or tables found |

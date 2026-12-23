@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const base=process.env.TEST_API_BASE??'http://localhost:8080';
+const first={email:process.env.TEST_PROFILE_EMAIL,password:process.env.TEST_PROFILE_PASSWORD};
+const second={email:process.env.TEST_SECOND_EMAIL,password:process.env.TEST_SECOND_PASSWORD};
+if(Object.values(first).some(value=>!value)||Object.values(second).some(value=>!value))throw Error('Post test accounts missing');
+async function call(path,method='GET',body,token){const response=await fetch(`${base}/api${path}`,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,data:await response.json()};}
+async function login(account){const result=await call('/auth/login','POST',account);assert.equal(result.status,200);return result.data.token;}
+
+test('posts, anonymous identity, polls, comments, votes, saves and private scope', {timeout:60000},async()=>{
+  const alice=await login(first),bob=await login(second);
+  assert.equal((await call('/posts','GET')).status,401);
+  const anon=await call('/posts','POST',{body:`Anonymous integration ${Date.now()}`,kind:'text',anonymous:true},alice);
+  assert.equal(anon.status,201);assert.equal(anon.data.anonymous,true);assert.equal(anon.data.authorId,null);assert.equal(anon.data.authorName,null);assert.equal(anon.data.viewerIsAuthor,true);
+  const id=anon.data.id;
+  const other=await call(`/posts/${id}`,'GET',undefined,bob);
+  assert.equal(other.status,200);assert.equal(other.data.authorId,null);assert.equal(other.data.authorName,null);assert.equal(other.data.viewerIsAuthor,false);
+  assert.equal((await call(`/posts/${id}`,'PATCH',{body:'Changed by other'},bob)).status,403);
+  assert.equal((await call(`/posts/${id}/moderation/identity`,'POST',{reason:'Review a credible report'},bob)).status,403);
+  assert.equal((await call(`/posts/${id}/vote`,'PUT',{value:1},bob)).data.score,1);
+  assert.equal((await call(`/posts/${id}/vote`,'PUT',{value:-1},bob)).data.score,-1);
+  assert.equal((await call(`/posts/${id}/vote`,'PUT',{value:0},bob)).data.score,0);
+  assert.equal((await call(`/posts/${id}/save`,'PUT',{saved:true},bob)).status,200);
+  assert.ok((await call('/posts?saved=true','GET',undefined,bob)).data.items.some(post=>post.id===id));
+  assert.equal((await call(`/posts/${id}/report`,'POST',{reason:'Integration report'},bob)).status,202);
+  assert.equal((await call(`/posts/${id}/comments`,'POST',{body:'A normal reply'},bob)).status,201);
+  const comment=await call(`/posts/${id}/comments`,'POST',{body:'Hidden reply',anonymous:true},alice);
+  assert.equal(comment.status,201);
+  const comments=await call(`/posts/${id}/comments`,'GET',undefined,bob);
+  assert.equal(comments.data.items.length,2);
+  assert.equal(comments.data.items.find(item=>item.id===comment.data.id).authorId,null);
+  const nested=await call(`/posts/${id}/comments`,'POST',{body:'Nested reply',parentId:comment.data.id},bob);
+  assert.equal(nested.status,201);
+  assert.equal((await call(`/comments/${comment.data.id}`,'PATCH',{body:'Unauthorized'},bob)).status,403);
+  const poll=await call('/posts','POST',{body:'Choose a study time',kind:'poll',pollOptions:['Morning','Evening'],anonymous:false},alice);
+  assert.equal(poll.status,201);assert.equal(poll.data.pollOptions.length,2);
+  const selected=await call(`/posts/${poll.data.id}/poll`,'PUT',{optionId:poll.data.pollOptions[0].id},bob);
+  assert.equal(selected.status,200);assert.equal(selected.data.pollOptions[0].votes,1);
+  const switched=await call(`/posts/${poll.data.id}/poll`,'PUT',{optionId:poll.data.pollOptions[1].id},bob);
+  assert.equal(switched.data.pollOptions[0].votes,0);assert.equal(switched.data.pollOptions[1].votes,1);
+  const pdf=Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF');
+  const uploadedResponse=await fetch(`${base}/api/media`,{method:'POST',headers:{Authorization:`Bearer ${alice}`,'Content-Type':'application/octet-stream','X-File-Name':'notes.pdf'},body:pdf});
+  assert.equal(uploadedResponse.status,201);const uploaded=await uploadedResponse.json();
+  assert.equal((await fetch(`${base}/api/media/${uploaded.id}`,{headers:{Authorization:`Bearer ${bob}`}})).status,403);
+  const attachmentPost=await call('/posts','POST',{body:'Study notes attachment',attachmentIds:[uploaded.id]},alice);
+  assert.equal(attachmentPost.status,201);assert.equal(attachmentPost.data.attachments[0].id,uploaded.id);
+  const downloaded=await fetch(`${base}/api/media/${uploaded.id}`,{headers:{Authorization:`Bearer ${bob}`}});
+  assert.equal(downloaded.status,200);assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),pdf);
+  const invalid=await fetch(`${base}/api/media`,{method:'POST',headers:{Authorization:`Bearer ${alice}`,'Content-Type':'application/octet-stream'},body:Buffer.from('<script>alert(1)</script>')});
+  assert.equal(invalid.status,400);
+  assert.equal((await call('/posts?sort=trending','GET',undefined,bob)).status,200);
+  assert.ok((await call('/posts?q=study','GET',undefined,bob)).data.items.some(post=>post.id===poll.data.id));
+  const privateGroup=await call('/communities','POST',{name:`Post private ${Date.now()}`,type:'interest',visibility:'private'},alice);
+  assert.equal(privateGroup.status,201);
+  const scoped=await call('/posts','POST',{body:'Private community post',kind:'text',communitySlug:privateGroup.data.slug},alice);
+  assert.equal(scoped.status,201);
+  assert.equal((await call(`/posts/${scoped.data.id}`,'GET',undefined,bob)).status,403);
+  assert.equal((await call('/posts','POST',{body:'No membership',communitySlug:privateGroup.data.slug},bob)).status,403);
+  assert.equal((await call(`/posts/${poll.data.id}`,'DELETE',undefined,bob)).status,403);
+  assert.equal((await call(`/posts/${poll.data.id}`,'DELETE',undefined,alice)).status,200);
+  assert.equal((await call(`/posts/${poll.data.id}`,'GET',undefined,bob)).status,404);
+  assert.equal((await call(`/posts/${attachmentPost.data.id}`,'DELETE',undefined,alice)).status,200);
+  assert.equal((await fetch(`${base}/api/media/${uploaded.id}`,{headers:{Authorization:`Bearer ${bob}`}})).status,404);
+});

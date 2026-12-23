@@ -7,3 +7,4 @@ backups/
 .npm-cache/
 playwright-report/
 test-results/
+.uploads/

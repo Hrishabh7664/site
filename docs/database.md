@@ -4,4 +4,6 @@
 
 `0006` seeds only functional campus, branch, and admission-year community defaults. Disposable test accounts are created by integration and browser tests, separately from production migrations. Academic memberships for verified or approved accounts are backfilled by `0006` and assigned on future verification.
 
+Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls, ballots, comments, votes, saves, reports and identity review audits. `0008_media.sql` adds media assets and post attachments. Both are additive and preserve account IDs. The media bytes live in the separate `media-data` Compose volume.
+
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.

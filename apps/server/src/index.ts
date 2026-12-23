@@ -6,6 +6,8 @@ import { authRoutes, session } from "./auth.js";
 import { jwtSecret } from "./config.js";
 import { profileRoutes } from "./profile.js";
 import { communityRoutes } from "./community.js";
+import { postRoutes } from "./posts.js";
+import { mediaRoutes } from "./media.js";
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
@@ -13,7 +15,7 @@ import { createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, pres
 
 const app=Fastify({logger:true});
 const port=Number(process.env.PORT??3000); const secret=jwtSecret;
-await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); profileRoutes(app); communityRoutes(app);
+await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app);
 const io=new Server(app.server,{cors:{origin:true}}); setIO(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
 app.decorateRequest("player", null as unknown as PlayerSummary);
@@ -34,7 +36,7 @@ app.post("/api/rooms/:code/ready",auth,async(req:AuthRequest,reply)=>{try{return
 app.post("/api/rooms/:code/start",auth,async(req:AuthRequest,reply)=>{try{return await startRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/matchmaking/quick",auth,async(req:AuthRequest,reply)=>{const p=z.object({gameId:z.string()}).safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const out=await quickMatch(req.player,p.data.gameId);if(out.joined.players.length===1)io.emit("room:created",{room:out.room});return out;}catch(e){return failure(e,reply);}});
 app.post("/api/session/result",auth,async(_req,reply)=>reply.code(501).send({error:{code:"NOT_IMPLEMENTED",message:"Session result persistence is out of scope for the lobby MVP."}}));
-app.setErrorHandler((error,_req,reply)=>{app.log.error(error);reply.code(500).send({error:{code:"INTERNAL_ERROR",message:"Something went wrong."}});});
+app.setErrorHandler((error,_req,reply)=>{app.log.error(error);const issue=error as {statusCode?:number;message?:string};const status=issue.statusCode&&issue.statusCode>=400&&issue.statusCode<500?issue.statusCode:500;reply.code(status).send({error:{code:status===500?"INTERNAL_ERROR":"INVALID_REQUEST",message:status===500?"Something went wrong.":issue.message}});});
 
 await redis.del("presence:users");
 const userSockets=new Map<string,Set<string>>(); let presenceTimer:NodeJS.Timeout|undefined;

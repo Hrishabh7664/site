@@ -2,18 +2,19 @@
 
 ## Current phase and acceptance gate
 
-**Verified phase:** Phase 1 foundation on `feat/phase1-foundation`: email code verification and recovery, profiles, communities, and the existing arcade lobby. The current gate is signup, mailbox verification, session, profile and community access, then arcade room handoff. Existing password accounts have legacy access approval; production admission policy must review them. Results and leaderboards remain out of scope: `/api/session/result` returns 501.
+**Current phase:** Phase 2 social modules on `feat/phase2-social`, based on completed Phase 1 foundation. The campus feed and community discussion share posts and comments; friends, messaging, confessions, College Corner, discovery, Tech Hub, and notifications are pending. Existing password accounts have legacy access approval; production admission policy must review them. Results and leaderboards remain out of scope: `/api/session/result` returns 501.
 
 ## Ordered work
 
-1. Keep the implemented lobby flow buildable. **Done when:** server, web, and Slither package builds pass.
-2. Document implemented contracts and known gaps. **Done when:** endpoint, event, schema, and trust claims link to current source or are labeled provisional.
-3. Verify documented instruction and safety rules. **Done when:** available rules and link checks pass, and unavailable tools are reported.
-4. Plan product domains only after an implementation decision is recorded. **Done when:** an accepted ADR and scoped acceptance criteria exist before implementation.
+1. Land and test posts, community threads, comments, polls, votes, reports, and local attachments.
+2. Complete friendships and blocking, then connect friends-only profile visibility.
+3. Add authorized private and group messaging with realtime delivery.
+4. Implement confessions, College Corner, discovery, Tech Hub, and notifications in tested modules.
+5. Run end-to-end social, migration, auth, gaming, and restart regression checks before the Phase 2 acceptance gate.
 
 ## Out of scope this session
 
-- Social feeds, forums, confessions, College Corner, friendships, conversations, and leaderboards.
+- Leaderboards and tournaments.
 - Tournament behavior, result persistence, game scoring validation, and new games.
 - Public deployment and production admission of unverified historical accounts.
 

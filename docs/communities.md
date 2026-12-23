@@ -8,4 +8,4 @@ All `/api/communities` routes require an active session. Lists show public commu
 
 `GET /api/communities?type=&q=` returns `items` with `memberCount`, `viewerRole`, and `autoJoined`. `GET /api/communities/:slug` adds the first ten visible members. `GET /api/communities/:slug/members?cursor=&limit=` returns an opaque, stable membership cursor. Member names in previews and lists respect profile privacy: friends-only and private profiles are omitted for other viewers.
 
-Community pages use these real endpoints. Posts, feed, and messaging are outside Phase 1; the community detail page states that posts are coming later.
+Community pages use these real endpoints. Phase 2 uses the shared post system for community discussion. Messaging remains a separate pending module.

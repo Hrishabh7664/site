@@ -22,7 +22,23 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await page.getByLabel('Eight-digit code').fill(code!);
   await page.getByRole('button', { name: 'Verify email' }).click();
   await expect(page).toHaveURL(/\/feed$/);
-  if (page.viewportSize()!.width <= 650) await page.getByRole('button', { name: 'More' }).click();
+  const postText = `Browser campus post ${Date.now()}`;
+  await page.getByLabel('Share something with your campus').fill(postText);
+  await page.getByRole('button', { name: 'Publish' }).click();
+  const article = page.getByRole('article').filter({ hasText: postText });
+  await expect(article).toBeVisible();
+  await article.getByRole('button', { name: 'Upvote' }).click();
+  await expect(article.getByRole('button', { name: 'Upvote' })).toHaveAttribute('aria-pressed', 'true');
+  await article.getByRole('button', { name: '0 comments' }).click();
+  await article.getByLabel('Add a comment').fill('Browser comment');
+  await article.getByRole('button', { name: 'Send comment' }).click();
+  await expect(article.getByText('Browser comment')).toBeVisible();
+  const attachmentText = `Browser attachment ${Date.now()}`;
+  await page.getByLabel('Share something with your campus').fill(attachmentText);
+  await page.locator('input[type="file"]').setInputFiles({ name: 'browser.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF') });
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByRole('article').filter({ hasText: attachmentText }).getByRole('link', { name: 'Download browser.pdf' })).toBeVisible();
+  if (page.viewportSize()!.width <= 650) await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'My profile' }).click();
   await expect(page.getByRole('heading', { name: 'BrowserProbe' })).toBeVisible();
   await page.getByLabel('Biography').fill('Browser verified biography');
@@ -31,7 +47,7 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await page.reload();
   await expect(page.getByLabel('Biography')).toHaveValue('Browser verified biography');
   if (page.viewportSize()!.width <= 650) {
-    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('link', { name: 'Search students' }).click();
   } else {
     await page.goto('/search');
@@ -43,10 +59,14 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await expect(page.getByRole('heading', { name: 'Find your communities' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Campus' })).toBeVisible();
   await page.getByRole('link', { name: 'Campus', exact: true }).click();
-  await expect(page.getByText('Community posts are coming later')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Community discussion' })).toBeVisible();
+  const communityText = `Browser community discussion ${Date.now()}`;
+  await page.getByLabel('Share something with your campus').fill(communityText);
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByRole('article').filter({ hasText: communityText })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   expect(overflow).toBeFalsy();
-  if (page.viewportSize()!.width <= 650) await page.getByRole('button', { name: 'More' }).click();
+  if (page.viewportSize()!.width <= 650) await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out' }).last().click();
   await page.getByLabel('College email').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);

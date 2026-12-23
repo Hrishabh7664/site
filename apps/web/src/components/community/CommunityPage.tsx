@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from '../../lib/router';
 import { communityApi, type Community, type CommunityDetail, type Member } from '../../services/communityApi';
+import FeedPage from '../feed/FeedPage';
 
 export default function CommunityPage() {
   const { pathname }=useLocation(),navigate=useNavigate();
@@ -21,7 +22,7 @@ export default function CommunityPage() {
     {loading?<div className="community-skeleton">Loading communities…</div>:slug?detail?<>
       <div className="community-card"><span>{detail.type.replaceAll('_',' ')} · {detail.visibility}</span><strong>{detail.memberCount} members</strong>{action(detail)}</div>
       <h2>Members</h2>{members.length?<div className="community-member-list">{members.map(member=><Link key={member.id} to={`/profile/${member.id}`}>{member.visibleName||'Student'} <small>{member.role}</small></Link>)}</div>:<p>No visible members yet.</p>}{cursor&&<button disabled={busy} onClick={()=>void more()}>Load more members</button>}
-      <div className="community-placeholder"><h2>Community posts are coming later</h2><p>There is no feed in this phase.</p></div>
+      <FeedPage communitySlug={slug} canPost={Boolean(detail.viewerRole)}/>
     </>:<p>Community unavailable.</p>:<>
       <div className="community-filters"><label>Search<input value={q} onChange={event=>setQ(event.target.value)} placeholder="Name or description"/></label><label>Type<select value={type} onChange={event=>setType(event.target.value)}><option value="">All types</option>{['college_wide','branch','year','division','interest','technical','custom'].map(value=><option value={value} key={value}>{value.replaceAll('_',' ')}</option>)}</select></label></div>
       {items.length?<div className="community-grid">{items.map(item=><article className="community-card" key={item.id}><Link to={`/communities/${item.slug}`}><h2>{item.name}</h2></Link><p>{item.description||'A place for students to connect.'}</p><small>{item.type.replaceAll('_',' ')} · {item.memberCount} members</small>{action(item)}</article>)}</div>:<p>No communities found. Try another search.</p>}

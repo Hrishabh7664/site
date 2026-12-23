@@ -49,6 +49,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:-CampusVerse <no-reply@local.test>}
+      MEDIA_STORAGE_DIR: /app/uploads
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -60,6 +61,8 @@ services:
         condition: service_healthy
     expose:
       - "3000"
+    volumes:
+      - media-data:/app/uploads
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
@@ -114,3 +117,4 @@ services:
 
 volumes:
   postgres-data:
+  media-data:
