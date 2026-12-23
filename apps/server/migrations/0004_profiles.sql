@@ -1,0 +1,15 @@
+ALTER TABLE users ADD COLUMN division text;
+ALTER TABLE users ADD COLUMN bio text;
+ALTER TABLE users ADD COLUMN interests text[] NOT NULL DEFAULT '{}';
+ALTER TABLE users ADD COLUMN skills text[] NOT NULL DEFAULT '{}';
+ALTER TABLE users ADD COLUMN privacy_profile text NOT NULL DEFAULT 'college';
+ALTER TABLE users ADD COLUMN role text NOT NULL DEFAULT 'student';
+ALTER TABLE users ADD COLUMN discover_by_name boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD CONSTRAINT users_bio_length CHECK (bio IS NULL OR char_length(bio) <= 500);
+ALTER TABLE users ADD CONSTRAINT users_division_length CHECK (division IS NULL OR char_length(division) <= 40);
+ALTER TABLE users ADD CONSTRAINT users_interests_count CHECK (cardinality(interests) <= 20);
+ALTER TABLE users ADD CONSTRAINT users_skills_count CHECK (cardinality(skills) <= 20);
+ALTER TABLE users ADD CONSTRAINT users_privacy_profile_check CHECK (privacy_profile IN ('college','friends','private'));
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('student','moderator','tech_club_admin','college_rep','admin','super_admin'));
+CREATE INDEX users_visible_name_search_idx ON users (lower(visible_name));
+CREATE INDEX users_discoverable_name_search_idx ON users (lower(name)) WHERE discover_by_name;

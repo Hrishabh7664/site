@@ -17,3 +17,20 @@
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 .auth-link{display:block;margin:1rem auto 0;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
 .auth-link:disabled{opacity:.5;cursor:not-allowed}
+.profile-search{position:relative;display:flex;align-items:center;gap:.5rem;min-width:0;width:min(24rem,100%)}
+.profile-search input{width:100%;min-width:0;padding:.6rem .8rem;border:1px solid var(--line);border-radius:.8rem;background:var(--page);color:var(--ink)}
+.profile-search-results{position:absolute;top:100%;left:0;right:0;z-index:50;display:grid;gap:.3rem;margin-top:.4rem;padding:.6rem;border:1px solid var(--line);border-radius:.8rem;background:var(--page);box-shadow:0 .8rem 2rem #0002}
+.profile-search-results a{display:flex;justify-content:space-between;gap:.6rem;padding:.5rem;color:var(--ink);text-decoration:none}
+.profile-search-results a:hover{background:var(--accent-soft)}
+.profile-search-results small{color:var(--muted)}
+.profile-page{max-width:62rem;overflow-wrap:anywhere}
+.profile-heading{display:flex;justify-content:space-between;align-items:start;gap:1rem}
+.profile-card{display:flex;gap:1.5rem;align-items:start;padding:1.5rem;margin:1rem 0;border:1px solid var(--line);border-radius:var(--radius);background:var(--chrome)}
+.profile-avatar{width:5rem;height:5rem;border-radius:1rem;object-fit:cover;flex:none}
+.profile-form{display:grid;gap:1rem;max-width:38rem;padding:1.5rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--chrome)}
+.profile-form label{display:grid;gap:.4rem;min-width:0}
+.profile-form input,.profile-form textarea,.profile-form select{max-width:100%;min-width:0;padding:.65rem;border:1px solid var(--line);border-radius:.6rem;background:var(--page);color:var(--ink);font:inherit}
+.profile-form textarea{min-height:7rem;resize:vertical}
+.profile-form .profile-check{display:flex;align-items:center}
+.profile-form button{justify-self:start;padding:.7rem 1rem;border:0;border-radius:.6rem;background:var(--accent);color:var(--page);cursor:pointer}
+@media(max-width:650px){.profile-search{width:9rem}.profile-card{flex-direction:column}.profile-form{padding:1rem}.profile-heading{display:block}}

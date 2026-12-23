@@ -1,0 +1,80 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { pool } from './db/clients.js';
+import { session } from './auth.js';
+
+const idSchema = z.string().uuid();
+const tag = z.string().trim().min(1).max(40);
+const patchSchema = z.object({
+  visibleName: z.string().min(3).max(20).regex(/^\S(?:.*\S)?$/).optional(),
+  division: z.string().trim().max(40).nullable().optional(),
+  bio: z.string().max(500).nullable().optional(),
+  interests: z.array(tag).max(20).optional(),
+  skills: z.array(tag).max(20).optional(),
+  privacyProfile: z.enum(['college', 'friends', 'private']).optional(),
+  discoverByName: z.boolean().optional()
+}).strict();
+
+const ownSelect = `SELECT id,email,name,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,privacy_profile AS "privacyProfile",role,discover_by_name AS "discoverByName",email_verified_at IS NOT NULL AS "emailVerified",access_approved_at IS NOT NULL AS "legacyApproved" FROM users WHERE id=$1`;
+const publicSelect = `SELECT id,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,privacy_profile AS "privacyProfile" FROM users WHERE id=$1`;
+const columns = { visibleName: 'visible_name', division: 'division', bio: 'bio', interests: 'interests', skills: 'skills', privacyProfile: 'privacy_profile', discoverByName: 'discover_by_name' } as const;
+
+function failure(reply: FastifyReply, status: number, code: string, field?: string) {
+  return reply.code(status).send({ error: { code, message: field ? `Invalid ${field}.` : code.replaceAll('_', ' '), ...(field ? { field } : {}) } });
+}
+async function identity(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply) {
+  const account = await session(app, request);
+  if (!account) { failure(reply, 401, 'UNAUTHORIZED'); return null; }
+  return account;
+}
+
+export function profileRoutes(app: FastifyInstance) {
+  app.get('/api/profile/me', async (request, reply) => {
+    const account = await identity(app, request, reply);
+    if (!account) return reply;
+    const found = await pool.query(ownSelect, [account.id]);
+    return found.rows[0];
+  });
+
+  app.get('/api/profile/search', async (request, reply) => {
+    const account = await identity(app, request, reply);
+    if (!account) return reply;
+    const parsed = z.object({ q: z.string().trim().min(2).max(80) }).safeParse(request.query);
+    if (!parsed.success) return failure(reply, 400, 'INVALID_FIELD', 'q');
+    const found = await pool.query(`SELECT id,visible_name AS "visibleName",branch,admission_year AS "admissionYear",avatar_url AS "avatarUrl" FROM users
+      WHERE (id=$2 OR privacy_profile='college')
+        AND (position(lower($1) in lower(coalesce(visible_name,'')))>0 OR (discover_by_name AND position(lower($1) in lower(coalesce(name,'')))>0))
+      ORDER BY lower(visible_name),id LIMIT 20`, [parsed.data.q, account.id]);
+    return { items: found.rows };
+  });
+
+  app.get('/api/profile/:userId', async (request, reply) => {
+    const account = await identity(app, request, reply);
+    if (!account) return reply;
+    const userId = (request.params as { userId: string }).userId;
+    if (!idSchema.safeParse(userId).success) return failure(reply, 400, 'INVALID_FIELD', 'userId');
+    if (userId === account.id) return (await pool.query(ownSelect, [account.id])).rows[0];
+    const found = await pool.query(publicSelect, [userId]);
+    const row = found.rows[0];
+    if (!row) return failure(reply, 404, 'PROFILE_NOT_FOUND');
+    if (row.privacyProfile !== 'college') return failure(reply, 403, 'PROFILE_PRIVATE');
+    const { privacyProfile: _, ...visible } = row;
+    return visible;
+  });
+
+  app.patch('/api/profile/me', async (request, reply) => {
+    const account = await identity(app, request, reply);
+    if (!account) return reply;
+    const parsed = patchSchema.safeParse(request.body);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const field = issue?.code === 'unrecognized_keys' ? issue.keys[0] : issue?.path[0]?.toString();
+      return failure(reply, 400, 'INVALID_FIELD', field ?? 'profile');
+    }
+    const entries = Object.entries(parsed.data) as Array<[keyof typeof columns, unknown]>;
+    if (!entries.length) return (await pool.query(ownSelect, [account.id])).rows[0];
+    const setters = entries.map(([key], index) => `${columns[key]}=$${index + 2}`).join(',');
+    await pool.query(`UPDATE users SET ${setters} WHERE id=$1`, [account.id, ...entries.map(([, value]) => value)]);
+    return (await pool.query(ownSelect, [account.id])).rows[0];
+  });
+}
