@@ -1,7 +1,7 @@
 import { request } from './api';
 
 export type PublicProfile = {
-  id: string; visibleName: string | null; avatarUrl: string | null; branch: string | null;
+  id: string; username:string; visibleName: string | null; avatarUrl: string | null; branch: string | null;
   admissionYear: number | null; academicYear: number | null; division: string | null; bio: string | null;
   interests: string[]; skills: string[];
 };

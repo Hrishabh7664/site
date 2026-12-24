@@ -1,0 +1,9 @@
+# Notifications
+
+Migration `0015_notifications.sql` stores recipient, optional actor, type, generic body, internal link, creation/read times, and a unique source key. Preferences are per recipient and type; absent preferences default to enabled. A delivery checks both directions of blocking and skips self-notifications. Message notifications also honor conversation mute. Notifications are inserted after the source transaction commits, and the unique key prevents repeat delivery for one source event.
+
+Authenticated `GET /api/notifications?limit=&cursor=` returns newest items with an opaque cursor and unread count. `GET /api/notifications/unread-count` returns the count. `POST /api/notifications/:id/read` and `/api/notifications/read-all` mark owned items read. `GET /api/notifications/preferences` and `PUT /api/notifications/preferences` (body `{type,enabled}`) manage settings. Lists and counts hide notifications from users now blocked in either direction. The responses and WebSocket payloads omit actor IDs and anonymous author mappings.
+
+The existing authenticated Socket.IO connection joins its own `user:<id>` room. `notification:new` carries the same public item fields as the HTTP list; `notification:count` carries `{unreadCount}`. The browser refreshes the authoritative count on connect and loads persisted history when the panel opens. These events are hints; clients should reload after reconnect. Types are `friend_request`, `friend_accepted`, `reply`, `mention`, `message`, `community_announcement`, `game_invite`, and `moderation`.
+
+Mentions use public `@username` identifiers in post text or comments. A mentioned account receives a notice only if its profile and the post's community are visible to the author and recipient. Anonymous posts and comments send generic copy without revealing the author. The current interface does not offer push or email notifications.

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { pool } from './db/clients.js';
 import { session } from './auth.js';
+import { notify } from './notifications.js';
 
 const uuid=z.string().uuid();
 const category=z.enum(['software','cloud_devops','cybersecurity','ai','robotics','game_development','open_source','hackathons']);
@@ -59,7 +60,10 @@ export function techHubRoutes(app:FastifyInstance){
     const value=parsed.data;const client=await pool.connect();try{await client.query('BEGIN');
       const created=await client.query("INSERT INTO posts(author_id,community_id,kind,body) VALUES($1,$2,'text',$3) RETURNING id",[user.id,group.id,value.body]);const id=created.rows[0].id as string;
       await client.query('INSERT INTO tech_hub_items(post_id,category,format,github_url,event_at,team_size) VALUES($1,$2,$3,$4,$5,$6)',[id,value.category,value.format,value.githubUrl??null,value.eventAt??null,value.teamSize??null]);
-      await client.query('COMMIT');return reply.code(201).send(await detail(id,user));
+      await client.query('COMMIT');
+      if(value.format==='announcement'||value.format==='event'){const members=await pool.query('SELECT user_id FROM community_memberships WHERE community_id=$1 AND user_id<>$2',[group.id,user.id]);
+        for(const member of members.rows)await notify(member.user_id,user.id,'community_announcement',id,value.format==='event'?'A new Tech Hub event was posted.':'A new Tech Hub announcement was posted.','/tech-club');}
+      return reply.code(201).send(await detail(id,user));
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
   app.get('/api/tech-hub/:id',async(request,reply)=>{const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return fail(reply,400,'INVALID_ID');return await detail(id,user)??fail(reply,404,'TECH_ITEM_NOT_FOUND');});
@@ -76,6 +80,6 @@ export function techHubRoutes(app:FastifyInstance){
   app.delete('/api/tech-hub/:id',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return fail(reply,400,'INVALID_ID');
     const existing=await detail(id,user);if(!existing)return fail(reply,404,'TECH_ITEM_NOT_FOUND');if(!existing.viewerIsAuthor&&!existing.canAdmin)return fail(reply,403,'OWNER_REQUIRED');
-    await pool.query('UPDATE posts SET deleted_at=now() WHERE id=$1',[id]);return {ok:true};
+    await pool.query('UPDATE posts SET deleted_at=now() WHERE id=$1',[id]);if(!existing.viewerIsAuthor&&existing.authorId)await notify(existing.authorId,user.id,'moderation',id,'Your Tech Hub post was removed by a moderator.','/tech-club');return {ok:true};
   });
 }

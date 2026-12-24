@@ -38,13 +38,15 @@ There is no implemented Types → Config → Repo → Service → Runtime → UI
 
 Messaging adds client events `conversation:subscribe`, `conversation:unsubscribe`, `message:send`, and `message:typing`, plus server events `message:new`, `message:typing`, and `message:presence`. See [messaging contract](docs/messaging.md).
 
+Notifications use the same authenticated connection and per-user room. The server sends `notification:new` and `notification:count`; HTTP history remains authoritative. See [notification contract](docs/notifications.md).
+
 The lobby coordinates rooms and relays WebRTC signaling; it does not simulate game state. The Slither host runs the game model in its browser and peers exchange game state through the peer session. This is **verified** in `apps/games/slither/src/GameCanvas.tsx` and `apps/games/slither/src/net/peerSession.ts`.
 
 ## Result trust and tournament isolation
 
 **verified:** `/api/session/result` responds with HTTP 501 and `NOT_IMPLEMENTED`. Room start requires the host and returns a `host_authoritative` handoff. The server does not validate match results or persist leaderboards in this checkout. README claims about validated results are **stale** for this revision.
 
-Tournament isolation from a social core is **provisional** because neither a tournament module nor a social core exists here. Do not infer winner-advance, admin gates, or a tournament trust model from README plans.
+Tournament isolation from the implemented social modules is **provisional** because there is no tournament module. Do not infer winner-advance, admin gates, or a tournament trust model from README plans.
 
 ## Data ownership and migrations
 

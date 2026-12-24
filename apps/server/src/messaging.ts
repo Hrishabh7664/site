@@ -5,6 +5,7 @@ import { pool, redis } from './db/clients.js';
 import { session } from './auth.js';
 import { blocked, friends } from './socialGraph.js';
 import { getRoom } from './services/roomService.js';
+import { notify } from './notifications.js';
 
 const uuid=z.string().uuid();
 const messageInput=z.discriminatedUnion('kind',[
@@ -61,7 +62,11 @@ export async function createMessage(conversationId:string,userId:string,raw:unkn
     id=inserted.rows[0].id;await client.query('COMMIT');
   }catch(cause){try{await client.query('ROLLBACK');}catch{}throw cause;}finally{client.release();}
   const message=await messageDetail(id!,userId);
-  for(const target of await recipients(conversationId,userId))socketServer?.to(`user:${target}`).emit('message:new',target===userId?message:await messageDetail(id!,target));
+  for(const target of await recipients(conversationId,userId)){
+    socketServer?.to(`user:${target}`).emit('message:new',target===userId?message:await messageDetail(id!,target));
+    if(target!==userId){const allowed=await pool.query('SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND (muted_until IS NULL OR muted_until<now())',[conversationId,target]);
+      if(allowed.rowCount)await notify(target,userId,input.kind==='game_invite'?'game_invite':'message',id!,input.kind==='game_invite'?'You received a game invitation.':'You have a new message.',`/personal/${conversationId}`);}
+  }
   return message;
 }
 export async function emitTyping(conversationId:string,userId:string,active:boolean){

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from './db/clients.js';
 import { session } from './auth.js';
 import { mediaStorage } from './services/mediaStorage.js';
+import { notify, notifyMentions } from './notifications.js';
 
 const uuid = z.string().uuid();
 const createPost = z.object({body:z.string().trim().min(1).max(10000),kind:z.enum(['text','question','poll']).default('text'),communitySlug:z.string().min(1).max(80).nullable().optional(),anonymous:z.boolean().default(false),pollOptions:z.array(z.string().trim().min(1).max(160)).min(2).max(10).optional(),attachmentIds:z.array(uuid).max(4).default([])}).strict().superRefine((value,context)=>{
@@ -36,6 +37,11 @@ async function isOwner(post:PostAccess,userId:string){if(post.author_id===userId
 function isModerator(post:PostAccess,user:Viewer){return ['admin','super_admin'].includes(user.role)||['moderator','admin'].includes(post.viewer_role??'')||(post.community_slug==='tech-hub'&&user.role==='tech_club_admin');}
 function decodeCursor(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{return uuid.parse(Buffer.from(raw,'base64url').toString());}catch{return false;}}
 function encodeCursor(id:string){return Buffer.from(id).toString('base64url');}
+async function postLink(id:string){const found=await pool.query(`SELECT CASE WHEN EXISTS(SELECT 1 FROM confessions WHERE post_id=$1) THEN '/confessions'
+  WHEN EXISTS(SELECT 1 FROM corner_items WHERE post_id=$1) THEN '/college-corner'
+  WHEN EXISTS(SELECT 1 FROM tech_hub_items WHERE post_id=$1) THEN '/tech-club'
+  WHEN c.slug IS NOT NULL THEN '/communities/'||c.slug ELSE '/feed' END AS link
+  FROM posts p LEFT JOIN communities c ON c.id=p.community_id WHERE p.id=$1`,[id]);return String(found.rows[0]?.link??'/feed');}
 
 async function summaries(ids:string[],userId:string){
   if(!ids.length)return [];
@@ -109,7 +115,8 @@ export function postRoutes(app:FastifyInstance){
       if(pollOptions)for(let i=0;i<pollOptions.length;i++)await client.query('INSERT INTO poll_options(post_id,label,position) VALUES($1,$2,$3)',[id,pollOptions[i],i]);
       for(const assetId of attachmentIds){const linked=await client.query(`INSERT INTO post_attachments(post_id,asset_id)
         SELECT $1,a.id FROM media_assets a WHERE a.id=$2 AND a.owner_id=$3 AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id) AND NOT EXISTS(SELECT 1 FROM messages msg WHERE msg.asset_id=a.id) RETURNING asset_id`,[id,assetId,user.id]);if(!linked.rowCount){await client.query('ROLLBACK');return error(reply,400,'INVALID_ATTACHMENT');}}
-      await client.query('COMMIT');return reply.code(201).send((await summaries([id],user.id))[0]);
+      await client.query('COMMIT');try{await notifyMentions(body,id,user.id,id,communitySlug?`/communities/${communitySlug}`:'/feed');}catch{app.log.error('Mention notification failed');}
+      return reply.code(201).send((await summaries([id],user.id))[0]);
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
 
@@ -141,6 +148,8 @@ export function postRoutes(app:FastifyInstance){
       await client.query('COMMIT');
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
     await Promise.all(files.map(async key=>{try{await mediaStorage.delete(key);}catch(cause){app.log.error({cause,key},'Failed to remove post attachment');}}));
+    if(!await isOwner(post,user.id)){const owner=await pool.query('SELECT coalesce(p.author_id,a.user_id) AS id FROM posts p LEFT JOIN anonymous_post_authors a ON a.post_id=p.id WHERE p.id=$1',[id]);
+      if(owner.rows[0]?.id)await notify(owner.rows[0].id,user.id,'moderation',id,'Your discussion was removed by a moderator.',await postLink(id));}
     return {ok:true};
   });
 
@@ -210,7 +219,12 @@ export function postRoutes(app:FastifyInstance){
     const anonymous=Boolean(confession.rowCount)||parsed.data.anonymous;
     if(parentId){const parent=await pool.query('SELECT 1 FROM post_comments WHERE id=$1 AND post_id=$2 AND deleted_at IS NULL',[parentId,id]);if(!parent.rowCount)return error(reply,400,'INVALID_PARENT');}
     const client=await pool.connect();try{await client.query('BEGIN');const inserted=await client.query('INSERT INTO post_comments(post_id,parent_id,author_id,anonymous,body) VALUES($1,$2,$3,$4,$5) RETURNING id',[id,parentId??null,anonymous?null:user.id,anonymous,body]);
-      const commentId=inserted.rows[0].id;if(anonymous)await client.query('INSERT INTO anonymous_comment_authors(comment_id,user_id) VALUES($1,$2)',[commentId,user.id]);await client.query('COMMIT');return reply.code(201).send({id:commentId});
+      const commentId=inserted.rows[0].id;if(anonymous)await client.query('INSERT INTO anonymous_comment_authors(comment_id,user_id) VALUES($1,$2)',[commentId,user.id]);await client.query('COMMIT');
+      try{const recipient=parentId?await pool.query('SELECT coalesce(pc.author_id,a.user_id) AS id FROM post_comments pc LEFT JOIN anonymous_comment_authors a ON a.comment_id=pc.id WHERE pc.id=$1',[parentId]):await pool.query('SELECT coalesce(p.author_id,a.user_id) AS id FROM posts p LEFT JOIN anonymous_post_authors a ON a.post_id=p.id WHERE p.id=$1',[id]);
+        const target=recipient.rows[0]?.id as string|undefined,link=await postLink(id);if(target)await notify(target,user.id,'reply',commentId,'Someone replied to a discussion you follow.',link);
+        await notifyMentions(body,id,user.id,commentId,link,target?[target]:[]);
+      }catch{app.log.error('Comment notification failed');}
+      return reply.code(201).send({id:commentId});
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
 

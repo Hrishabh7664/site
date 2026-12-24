@@ -2,12 +2,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { pool } from './db/clients.js';
 import { session } from './auth.js';
+import { notify } from './notifications.js';
 
 const uuid=z.string().uuid();
 const kind=z.enum(['question','complaint','suggestion']);
 const status=z.enum(['open','under_review','response_received','resolved']);
 const officialRoles=new Set(['college_rep','admin','super_admin']);
 const moderationRoles=new Set(['moderator','college_rep','admin','super_admin']);
+async function owner(id:string){const found=await pool.query('SELECT coalesce(p.author_id,a.user_id) AS id FROM posts p LEFT JOIN anonymous_post_authors a ON a.post_id=p.id WHERE p.id=$1',[id]);return found.rows[0]?.id as string|undefined;}
 function fail(reply:FastifyReply,http:number,code:string){return reply.code(http).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function actor(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const account=await session(app,request);if(!account){fail(reply,401,'UNAUTHORIZED');return null;}const role=await pool.query('SELECT role FROM users WHERE id=$1',[account.id]);return {id:account.id,role:String(role.rows[0]?.role??'student')};}
 function decode(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{return uuid.parse(Buffer.from(raw,'base64url').toString());}catch{return false;}}
@@ -62,19 +64,19 @@ export function collegeCornerRoutes(app:FastifyInstance){
     const user=await actor(app,request,reply);if(!user)return reply;if(!officialRoles.has(user.role))return fail(reply,403,'ROLE_REQUIRED');
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return fail(reply,400,'INVALID_ID');const parsed=z.object({status}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_STATUS');
     const updated=await pool.query('UPDATE corner_items SET status=$2,status_updated_at=now() WHERE post_id=$1 AND EXISTS(SELECT 1 FROM posts WHERE id=$1 AND deleted_at IS NULL) RETURNING post_id',[id,parsed.data.status]);
-    return updated.rowCount?await detail(id,user):fail(reply,404,'CORNER_ITEM_NOT_FOUND');
+    if(!updated.rowCount)return fail(reply,404,'CORNER_ITEM_NOT_FOUND');const target=await owner(id);if(target)await notify(target,user.id,'moderation',`${id}:${parsed.data.status}`,'A concern you raised changed status.','/college-corner');return detail(id,user);
   });
   app.post('/api/college-corner/:id/responses',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;if(!officialRoles.has(user.role))return fail(reply,403,'ROLE_REQUIRED');
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return fail(reply,400,'INVALID_ID');const parsed=z.object({body:z.string().trim().min(1).max(4000)}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_RESPONSE');
     const client=await pool.connect();try{await client.query('BEGIN');const item=await client.query('SELECT 1 FROM corner_items ci JOIN posts p ON p.id=ci.post_id WHERE ci.post_id=$1 AND p.deleted_at IS NULL FOR UPDATE',[id]);if(!item.rowCount){await client.query('ROLLBACK');return fail(reply,404,'CORNER_ITEM_NOT_FOUND');}
-      await client.query('INSERT INTO corner_official_responses(post_id,author_id,body) VALUES($1,$2,$3)',[id,user.id,parsed.data.body]);
-      await client.query("UPDATE corner_items SET status='response_received',status_updated_at=now() WHERE post_id=$1 AND status<>'resolved'",[id]);await client.query('COMMIT');return reply.code(201).send(await detail(id,user));
+      const created=await client.query('INSERT INTO corner_official_responses(post_id,author_id,body) VALUES($1,$2,$3) RETURNING id',[id,user.id,parsed.data.body]);
+      await client.query("UPDATE corner_items SET status='response_received',status_updated_at=now() WHERE post_id=$1 AND status<>'resolved'",[id]);await client.query('COMMIT');const target=await owner(id);if(target)await notify(target,user.id,'moderation',created.rows[0].id,'A college representative responded to your concern.','/college-corner');return reply.code(201).send(await detail(id,user));
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
   app.delete('/api/college-corner/:id',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return fail(reply,400,'INVALID_ID');
     const item=await detail(id,user);if(!item)return fail(reply,404,'CORNER_ITEM_NOT_FOUND');if(!item.viewerIsAuthor&&!moderationRoles.has(user.role))return fail(reply,403,'OWNER_REQUIRED');
-    await pool.query('UPDATE posts SET deleted_at=now() WHERE id=$1',[id]);return {ok:true};
+    await pool.query('UPDATE posts SET deleted_at=now() WHERE id=$1',[id]);if(!item.viewerIsAuthor){const target=await owner(id);if(target)await notify(target,user.id,'moderation',id,'Your concern was removed by a moderator.','/college-corner');}return {ok:true};
   });
 }

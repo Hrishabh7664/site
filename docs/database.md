@@ -18,4 +18,6 @@ Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls
 
 `0014_tech_hub.sql` seeds the technical community and adds structured Tech Hub post metadata. It grants Tech Hub administrator membership only to users already carrying the `tech_club_admin` role.
 
+`0015_notifications.sql` adds recipient-owned notifications with a unique source key and per-type preferences. It is additive; existing accounts, posts, and conversations are retained.
+
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.

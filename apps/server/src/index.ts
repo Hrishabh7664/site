@@ -14,6 +14,7 @@ import { confessionRoutes } from "./confessions.js";
 import { collegeCornerRoutes } from "./collegeCorner.js";
 import { discoveryRoutes } from "./discovery.js";
 import { techHubRoutes } from "./techHub.js";
+import { notificationRoutes, setNotificationIO } from "./notifications.js";
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
@@ -21,8 +22,8 @@ import { createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, pres
 
 const app=Fastify({logger:true});
 const port=Number(process.env.PORT??3000); const secret=jwtSecret;
-await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app);
-const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);
+await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
+const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);setNotificationIO(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
 app.decorateRequest("player", null as unknown as PlayerSummary);
 type AuthRequest=FastifyRequest;
