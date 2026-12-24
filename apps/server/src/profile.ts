@@ -17,7 +17,7 @@ const patchSchema = z.object({
 }).strict();
 
 const ownSelect = `SELECT id,email,name,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,privacy_profile AS "privacyProfile",role,discover_by_name AS "discoverByName",email_verified_at IS NOT NULL AS "emailVerified",access_approved_at IS NOT NULL AS "legacyApproved" FROM users WHERE id=$1`;
-const publicSelect = `SELECT id,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,privacy_profile AS "privacyProfile" FROM users WHERE id=$1`;
+const publicSelect = `SELECT id,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,privacy_profile AS "privacyProfile" FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)`;
 const columns = { visibleName: 'visible_name', division: 'division', bio: 'bio', interests: 'interests', skills: 'skills', privacyProfile: 'privacy_profile', discoverByName: 'discover_by_name' } as const;
 
 function failure(reply: FastifyReply, status: number, code: string, field?: string) {
@@ -43,7 +43,8 @@ export function profileRoutes(app: FastifyInstance) {
     const parsed = z.object({ q: z.string().trim().min(2).max(80) }).safeParse(request.query);
     if (!parsed.success) return failure(reply, 400, 'INVALID_FIELD', 'q');
     const found = await pool.query(`SELECT id,username,visible_name AS "visibleName",branch,admission_year AS "admissionYear",avatar_url AS "avatarUrl" FROM users
-      WHERE (id=$2 OR privacy_profile='college' OR (privacy_profile='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE f.user_low=least(users.id,$2::uuid) AND f.user_high=greatest(users.id,$2::uuid))))
+      WHERE (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)
+        AND (id=$2 OR privacy_profile='college' OR (privacy_profile='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE f.user_low=least(users.id,$2::uuid) AND f.user_high=greatest(users.id,$2::uuid))))
         AND (id=$2 OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=users.id) OR (b.blocker_id=users.id AND b.blocked_id=$2)))
         AND (position(lower($1) in lower(coalesce(visible_name,'')))>0 OR position(lower($1) in lower(username))>0 OR (discover_by_name AND position(lower($1) in lower(coalesce(name,'')))>0))
       ORDER BY lower(visible_name),id LIMIT 20`, [parsed.data.q, account.id]);

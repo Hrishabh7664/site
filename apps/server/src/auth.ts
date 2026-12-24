@@ -83,8 +83,8 @@ export function authRoutes(app: FastifyInstance) {
     if (!student) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
     const username = `student_${randomBytes(8).toString("hex")}`;
     try {
-      const result = await pool.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      const result = await pool.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url,privacy_profile)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'college') RETURNING id`,
         [data.email, username, data.name, student.firstName, student.lastName, student.branch, student.admissionYear, await digest(data.password), data.visibleName, `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(username)}`]);
       await sendChallenge(result.rows[0].id, data.email, "verify_email");
       return reply.code(202).send({ pendingVerification: true, email: data.email });

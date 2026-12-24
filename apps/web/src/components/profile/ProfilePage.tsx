@@ -51,7 +51,7 @@ export default function ProfilePage() {
       <label>Biography<textarea value={bio} onChange={event => setBio(event.target.value)} maxLength={500}/></label>
       <label>Interests (comma separated)<input value={interests} onChange={event => setInterests(event.target.value)}/></label>
       <label>Skills (comma separated)<input value={skills} onChange={event => setSkills(event.target.value)}/></label>
-      <label>Profile privacy<select value={privacy} onChange={event => setPrivacy(event.target.value as OwnProfile['privacyProfile'])}><option value="college">College visible</option><option value="friends">Friends only</option><option value="private">Private</option></select></label>
+      <label>Profile privacy<select value={privacy} onChange={event => setPrivacy(event.target.value as OwnProfile['privacyProfile'])}><option value="college">Visible to all college students</option><option value="friends">Friends only</option><option value="private">Private</option></select></label>
       <label className="profile-check"><input type="checkbox" checked={discoverByName} onChange={event => setDiscoverByName(event.target.checked)}/> Allow discovery by real name</label>
       {error && <p role="alert">{error}</p>}{success && <p role="status">{success}</p>}
       <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button>
