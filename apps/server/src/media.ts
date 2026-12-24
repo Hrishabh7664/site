@@ -13,7 +13,7 @@ export function mediaRoutes(app:FastifyInstance){
     const account=await user(app,request,reply);if(!account)return reply;
     const data=request.body;if(!Buffer.isBuffer(data)||data.length<1||data.length>5242880)return fail(reply,400,'INVALID_SIZE');
     const mime=detectMime(data);if(!mime)return fail(reply,400,'INVALID_FILE_TYPE');
-    const staged=await pool.query(`SELECT count(*)::int AS count FROM media_assets a WHERE a.owner_id=$1 AND a.created_at>now()-interval '1 day' AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id)`,[account.id]);
+    const staged=await pool.query(`SELECT count(*)::int AS count FROM media_assets a WHERE a.owner_id=$1 AND a.created_at>now()-interval '1 day' AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id) AND NOT EXISTS(SELECT 1 FROM messages msg WHERE msg.asset_id=a.id)`,[account.id]);
     if(staged.rows[0].count>=20)return fail(reply,429,'STAGED_UPLOAD_LIMIT');
     let raw=String(request.headers['x-file-name']??'attachment');try{raw=decodeURIComponent(raw);}catch{}
     const filename=raw.replace(/[\\/\x00-\x1f\x7f]/g,'_').slice(0,160)||'attachment';
@@ -27,13 +27,18 @@ export function mediaRoutes(app:FastifyInstance){
     const account=await user(app,request,reply);if(!account)return reply;
     const id=(request.params as {id:string}).id;if(!z.string().uuid().safeParse(id).success)return fail(reply,400,'INVALID_ID');
     const found=await pool.query(`SELECT a.storage_key,a.filename,a.mime_type,a.owner_id,p.id AS post_id,p.deleted_at,c.visibility,m.id AS membership_id,
+      msg.id AS message_id,msg.deleted_at AS message_deleted_at,mcm.user_id AS message_member_id,
+      EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=msg.sender_id) OR (b.blocked_id=$2 AND b.blocker_id=msg.sender_id)) AS message_blocked,
       EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(p.author_id,apa.user_id))) AS is_blocked
       FROM media_assets a LEFT JOIN post_attachments pa ON pa.asset_id=a.id LEFT JOIN posts p ON p.id=pa.post_id
       LEFT JOIN anonymous_post_authors apa ON apa.post_id=p.id
+      LEFT JOIN messages msg ON msg.asset_id=a.id LEFT JOIN conversation_members mcm ON mcm.conversation_id=msg.conversation_id AND mcm.user_id=$2
       LEFT JOIN communities c ON c.id=p.community_id LEFT JOIN community_memberships m ON m.community_id=p.community_id AND m.user_id=$2
       WHERE a.id=$1`,[id,account.id]);
     const asset=found.rows[0];if(!asset)return fail(reply,404,'MEDIA_NOT_FOUND');
-    if(asset.owner_id!==account.id && (!asset.post_id||asset.deleted_at||asset.is_blocked||asset.visibility==='private'&&!asset.membership_id))return fail(reply,403,'MEDIA_PRIVATE');
+    const postAllowed=asset.post_id&&!asset.deleted_at&&!asset.is_blocked&&(asset.visibility!=='private'||asset.membership_id);
+    const messageAllowed=asset.message_id&&!asset.message_deleted_at&&asset.message_member_id&&!asset.message_blocked;
+    if(asset.owner_id!==account.id&&!postAllowed&&!messageAllowed)return fail(reply,403,'MEDIA_PRIVATE');
     if(asset.post_id&&asset.deleted_at)return fail(reply,404,'MEDIA_NOT_FOUND');
     const data=await mediaStorage.get(asset.storage_key);
     reply.header('Content-Type',asset.mime_type).header('Content-Length',String(data.length)).header('X-Content-Type-Options','nosniff').header('Content-Security-Policy','sandbox').header('Cache-Control','private, max-age=300');
@@ -43,7 +48,7 @@ export function mediaRoutes(app:FastifyInstance){
   app.delete('/api/media/:id',async(request,reply)=>{
     const account=await user(app,request,reply);if(!account)return reply;
     const id=(request.params as {id:string}).id;if(!z.string().uuid().safeParse(id).success)return fail(reply,400,'INVALID_ID');
-    const result=await pool.query('DELETE FROM media_assets WHERE id=$1 AND owner_id=$2 AND NOT EXISTS(SELECT 1 FROM post_attachments WHERE asset_id=$1) RETURNING storage_key',[id,account.id]);
+    const result=await pool.query('DELETE FROM media_assets WHERE id=$1 AND owner_id=$2 AND NOT EXISTS(SELECT 1 FROM post_attachments WHERE asset_id=$1) AND NOT EXISTS(SELECT 1 FROM messages WHERE asset_id=$1) RETURNING storage_key',[id,account.id]);
     if(!result.rowCount)return fail(reply,404,'MEDIA_NOT_FOUND');await mediaStorage.delete(result.rows[0].storage_key);return {ok:true};
   });
 }

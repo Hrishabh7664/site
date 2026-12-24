@@ -4,4 +4,6 @@
 
 `POST /api/media` accepts authenticated raw `application/octet-stream` uploads. The server detects PNG, JPEG, WebP, or PDF signatures and end markers, limits each file to 5 MiB, and allows at most 20 recent unattached assets per account. The post API attaches up to four owned assets in the post creation transaction. `GET /api/media/:id` checks authentication and post community visibility before returning bytes. Browsers fetch media with the access token; no public file path exists. `DELETE /api/media/:id` removes an unattached asset. Deleting a post removes its attachment records and attempts to remove its stored files.
 
+Messages can also attach an owned, unused asset. Message downloads require conversation membership and sender visibility. An asset can belong to either a post or a message, never both.
+
 Production needs an explicitly configured durable storage provider, retention policy, malware scanning, and operational cleanup of any files left by a failed storage deletion. The current local provider is intended for development and Compose verification.

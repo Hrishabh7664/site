@@ -1,0 +1,208 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Server } from 'socket.io';
+import { z } from 'zod';
+import { pool, redis } from './db/clients.js';
+import { session } from './auth.js';
+import { blocked, friends } from './socialGraph.js';
+import { getRoom } from './services/roomService.js';
+
+const uuid=z.string().uuid();
+const messageInput=z.discriminatedUnion('kind',[
+  z.object({kind:z.literal('text'),body:z.string().trim().min(1).max(4000)}).strict(),
+  z.object({kind:z.literal('image'),assetId:uuid,body:z.string().trim().max(4000).optional()}).strict(),
+  z.object({kind:z.literal('attachment'),assetId:uuid,body:z.string().trim().max(4000).optional()}).strict(),
+  z.object({kind:z.literal('game_invite'),roomCode:z.string().trim().min(4).max(12),gameId:z.string().trim().min(1).max(80),body:z.string().trim().max(4000).optional()}).strict()
+]);
+export type MessageInput=z.infer<typeof messageInput>;
+type Membership={id:string;kind:'direct'|'group';name:string|null;role:'member'|'admin';otherId:string|null};
+let socketServer:Server|undefined;
+export function setMessagingIO(io:Server){socketServer=io;}
+function fail(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
+async function actor(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const user=await session(app,request);if(!user){fail(reply,401,'UNAUTHORIZED');return null;}return user;}
+export async function membership(conversationId:string,userId:string):Promise<Membership|null>{
+  if(!uuid.safeParse(conversationId).success)return null;
+  const found=await pool.query(`SELECT c.id,c.kind,c.name,cm.role,
+    CASE WHEN dc.user_low=$2 THEN dc.user_high WHEN dc.user_high=$2 THEN dc.user_low ELSE NULL END AS "otherId"
+    FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2
+    LEFT JOIN direct_conversations dc ON dc.conversation_id=c.id WHERE c.id=$1`,[conversationId,userId]);
+  const row=found.rows[0] as Membership|undefined;if(!row)return null;
+  if(row.kind==='direct'&&row.otherId&&await blocked(userId,row.otherId))return null;
+  return row;
+}
+async function recipients(conversationId:string,senderId:string){
+  const found=await pool.query(`SELECT cm.user_id FROM conversation_members cm WHERE cm.conversation_id=$1
+    AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=cm.user_id) OR (b.blocked_id=$2 AND b.blocker_id=cm.user_id))`,[conversationId,senderId]);
+  return found.rows.map(row=>row.user_id as string);
+}
+async function messageDetail(id:string,viewerId:string){
+  const found=await pool.query(`SELECT m.id,m.conversation_id AS "conversationId",m.sender_id AS "senderId",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "senderName",m.kind,m.body,m.asset_id AS "assetId",m.game_id AS "gameId",m.room_code AS "roomCode",m.created_at AS "createdAt",
+    (SELECT coalesce(json_agg(json_build_object('userId',cm.user_id,'readAt',cm.last_read_at)),'[]'::json) FROM conversation_members cm
+      WHERE cm.conversation_id=m.conversation_id AND cm.user_id<>m.sender_id AND cm.last_read_at>=m.created_at
+      AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=cm.user_id) OR (b.blocked_id=$2 AND b.blocker_id=cm.user_id))) AS "readBy"
+    FROM messages m LEFT JOIN users u ON u.id=m.sender_id WHERE m.id=$1 AND m.deleted_at IS NULL`,[id,viewerId]);return found.rows[0];
+}
+export async function createMessage(conversationId:string,userId:string,raw:unknown){
+  const member=await membership(conversationId,userId);if(!member)throw Error('CONVERSATION_FORBIDDEN');
+  const parsed=messageInput.safeParse(raw);if(!parsed.success)throw Error('INVALID_MESSAGE');const input=parsed.data;
+  if(input.kind==='game_invite'){const room=await getRoom(input.roomCode.toUpperCase());if(!room||room.gameId!==input.gameId||!room.players.some(player=>player.id===userId))throw Error('INVALID_GAME_INVITE');}
+  const client=await pool.connect();let id:string;
+  try{await client.query('BEGIN');
+    if(member.kind==='direct'&&member.otherId){const [low,high]=userId<member.otherId?[userId,member.otherId]:[member.otherId,userId];await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text||':'||$2::text,0))",[low,high]);}
+    const active=await client.query('SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 FOR SHARE',[conversationId,userId]);if(!active.rowCount)throw Error('CONVERSATION_FORBIDDEN');
+    if(member.kind==='direct'&&member.otherId){const block=await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)',[userId,member.otherId]);if(block.rowCount)throw Error('CONVERSATION_FORBIDDEN');}
+    if(input.kind==='image'||input.kind==='attachment'){
+      const asset=await client.query(`SELECT mime_type FROM media_assets a WHERE a.id=$1 AND a.owner_id=$2
+        AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id)
+        AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.asset_id=a.id) FOR UPDATE`,[input.assetId,userId]);
+      if(!asset.rowCount||input.kind==='image'&&!String(asset.rows[0].mime_type).startsWith('image/')){await client.query('ROLLBACK');throw Error('INVALID_ATTACHMENT');}
+    }
+    const inserted=await client.query(`INSERT INTO messages(conversation_id,sender_id,kind,body,asset_id,game_id,room_code)
+      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[conversationId,userId,input.kind,'body' in input?input.body||null:null,'assetId' in input?input.assetId:null,'gameId' in input?input.gameId:null,'roomCode' in input?input.roomCode.toUpperCase():null]);
+    id=inserted.rows[0].id;await client.query('COMMIT');
+  }catch(cause){try{await client.query('ROLLBACK');}catch{}throw cause;}finally{client.release();}
+  const message=await messageDetail(id!,userId);
+  for(const target of await recipients(conversationId,userId))socketServer?.to(`user:${target}`).emit('message:new',target===userId?message:await messageDetail(id!,target));
+  return message;
+}
+export async function emitTyping(conversationId:string,userId:string,active:boolean){
+  if(!await membership(conversationId,userId))return false;
+  const key=`typing:${conversationId}:${userId}`;if(active)await redis.set(key,'1','EX',4);else await redis.del(key);
+  for(const target of await recipients(conversationId,userId))if(target!==userId)socketServer?.to(`user:${target}`).emit('message:typing',{conversationId,userId,active});
+  return true;
+}
+export async function emitMemberPresence(userId:string,online:boolean){
+  const found=await pool.query('SELECT conversation_id FROM conversation_members WHERE user_id=$1',[userId]);
+  for(const row of found.rows)for(const target of await recipients(row.conversation_id,userId))if(target!==userId)socketServer?.to(`user:${target}`).emit('message:presence',{conversationId:row.conversation_id,userId,online});
+}
+function cursorDecode(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{return uuid.parse(Buffer.from(raw,'base64url').toString());}catch{return false;}}
+function cursorEncode(id:string){return Buffer.from(id).toString('base64url');}
+
+export function messagingRoutes(app:FastifyInstance){
+  app.get('/api/conversations',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;
+    const found=await pool.query(`SELECT c.id,c.kind,c.name,c.created_at AS "createdAt",cm.role,cm.muted_until AS "mutedUntil",
+      CASE WHEN dc.user_low=$1 THEN dc.user_high WHEN dc.user_high=$1 THEN dc.user_low ELSE NULL END AS "otherId",
+      (SELECT CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END FROM users u WHERE u.id=CASE WHEN dc.user_low=$1 THEN dc.user_high ELSE dc.user_low END) AS "otherName",
+      (SELECT count(*)::int FROM messages m WHERE m.conversation_id=c.id AND m.created_at>cm.last_read_at AND m.sender_id<>$1 AND m.deleted_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=m.sender_id) OR (b.blocked_id=$1 AND b.blocker_id=m.sender_id))) AS "unreadCount",
+      (SELECT m.body FROM messages m WHERE m.conversation_id=c.id AND m.deleted_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=m.sender_id) OR (b.blocked_id=$1 AND b.blocker_id=m.sender_id))
+        ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS "lastMessage"
+      FROM conversation_members cm JOIN conversations c ON c.id=cm.conversation_id
+      LEFT JOIN direct_conversations dc ON dc.conversation_id=c.id
+      WHERE cm.user_id=$1 AND (dc.conversation_id IS NULL OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=CASE WHEN dc.user_low=$1 THEN dc.user_high ELSE dc.user_low END)
+        OR (b.blocked_id=$1 AND b.blocker_id=CASE WHEN dc.user_low=$1 THEN dc.user_high ELSE dc.user_low END)))
+      ORDER BY coalesce((SELECT max(m.created_at) FROM messages m WHERE m.conversation_id=c.id),c.created_at) DESC LIMIT 100`,[user.id]);return {items:found.rows};
+  });
+
+  app.post('/api/conversations/direct',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;
+    const parsed=z.object({userId:uuid}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_USER');const target=parsed.data.userId;
+    if(target===user.id)return fail(reply,400,'SELF_CONVERSATION');if(await blocked(user.id,target))return fail(reply,403,'USER_UNAVAILABLE');if(!await friends(user.id,target))return fail(reply,403,'FRIENDSHIP_REQUIRED');
+    const [low,high]=user.id<target?[user.id,target]:[target,user.id];const client=await pool.connect();try{await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text||':'||$2::text,0))",[low,high]);
+      const blockedNow=await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)',[user.id,target]);
+      const friendsNow=await client.query('SELECT 1 FROM friendships WHERE user_low=$1 AND user_high=$2',[low,high]);
+      if(blockedNow.rowCount||!friendsNow.rowCount){await client.query('ROLLBACK');return fail(reply,403,'FRIENDSHIP_REQUIRED');}
+      const existing=await client.query('SELECT conversation_id FROM direct_conversations WHERE user_low=$1 AND user_high=$2',[low,high]);if(existing.rowCount){await client.query('COMMIT');return {id:existing.rows[0].conversation_id};}
+      const created=await client.query("INSERT INTO conversations(kind,created_by) VALUES('direct',$1) RETURNING id",[user.id]);const id=created.rows[0].id;
+      await client.query('INSERT INTO direct_conversations(conversation_id,user_low,user_high) VALUES($1,$2,$3)',[id,low,high]);
+      await client.query('INSERT INTO conversation_members(conversation_id,user_id) VALUES($1,$2),($1,$3)',[id,user.id,target]);await client.query('COMMIT');return reply.code(201).send({id});
+    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+  });
+
+  app.post('/api/conversations/groups',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;
+    const parsed=z.object({name:z.string().trim().min(2).max(80),memberIds:z.array(uuid).min(1).max(24)}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_GROUP');
+    const ids=[user.id,...new Set(parsed.data.memberIds)];if(ids.length!==parsed.data.memberIds.length+1||parsed.data.memberIds.includes(user.id))return fail(reply,400,'INVALID_MEMBERS');
+    for(const id of parsed.data.memberIds)if(!await friends(user.id,id)||await blocked(user.id,id))return fail(reply,403,'FRIENDSHIP_REQUIRED');
+    const blocks=await pool.query('SELECT 1 FROM user_blocks WHERE blocker_id=ANY($1::uuid[]) AND blocked_id=ANY($1::uuid[]) LIMIT 1',[ids]);if(blocks.rowCount)return fail(reply,403,'BLOCKED_MEMBERS');
+    const client=await pool.connect();try{await client.query('BEGIN');const created=await client.query("INSERT INTO conversations(kind,name,created_by) VALUES('group',$1,$2) RETURNING id",[parsed.data.name,user.id]);const id=created.rows[0].id;
+      for(const memberId of ids)await client.query('INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,$3)',[id,memberId,memberId===user.id?'admin':'member']);await client.query('COMMIT');return reply.code(201).send({id});
+    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+  });
+
+  app.get('/api/conversations/:id',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const found=await pool.query(`SELECT cm.user_id AS id,cm.role,cm.joined_at AS "joinedAt",cm.last_read_at AS "lastReadAt",
+      CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "visibleName",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.avatar_url END AS "avatarUrl"
+      FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1
+        AND (cm.user_id=$2 OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=cm.user_id) OR (b.blocked_id=$2 AND b.blocker_id=cm.user_id)))
+      ORDER BY cm.joined_at,cm.user_id`,[id,user.id]);
+    return {...member,members:found.rows};
+  });
+
+  app.get('/api/conversations/:id/messages',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!await membership(id,user.id))return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const parsed=z.object({cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(50).default(30)}).safeParse(request.query);if(!parsed.success)return fail(reply,400,'INVALID_CURSOR');const cursor=cursorDecode(parsed.data.cursor);if(cursor===false)return fail(reply,400,'INVALID_CURSOR');
+    const found=await pool.query(`SELECT m.id,m.conversation_id AS "conversationId",m.sender_id AS "senderId",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "senderName",m.kind,m.body,m.asset_id AS "assetId",m.game_id AS "gameId",m.room_code AS "roomCode",m.created_at AS "createdAt",
+      (SELECT coalesce(json_agg(json_build_object('userId',cm.user_id,'readAt',cm.last_read_at)),'[]'::json) FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id<>m.sender_id AND cm.last_read_at>=m.created_at
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=cm.user_id) OR (b.blocked_id=$2 AND b.blocker_id=cm.user_id))) AS "readBy"
+      FROM messages m LEFT JOIN users u ON u.id=m.sender_id
+      WHERE m.conversation_id=$1 AND m.deleted_at IS NULL AND ($3::uuid IS NULL OR (m.created_at,m.id)<(SELECT created_at,id FROM messages WHERE id=$3::uuid AND conversation_id=$1))
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=m.sender_id) OR (b.blocked_id=$2 AND b.blocker_id=m.sender_id))
+      ORDER BY m.created_at DESC,m.id DESC LIMIT $4`,[id,user.id,cursor,parsed.data.limit+1]);
+    const items=found.rows.slice(0,parsed.data.limit);return {items,nextCursor:found.rows.length>parsed.data.limit?cursorEncode(items.at(-1).id):null};
+  });
+
+  app.post('/api/conversations/:id/messages',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;
+    try{return reply.code(201).send(await createMessage(id,user.id,request.body));}catch(cause){const code=(cause as Error).message;if(['CONVERSATION_FORBIDDEN','INVALID_MESSAGE','INVALID_GAME_INVITE','INVALID_ATTACHMENT'].includes(code))return fail(reply,code==='CONVERSATION_FORBIDDEN'?403:400,code);throw cause;}
+  });
+
+  app.post('/api/conversations/:id/read',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!await membership(id,user.id))return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const updated=await pool.query('UPDATE conversation_members SET last_read_at=greatest(last_read_at,now()) WHERE conversation_id=$1 AND user_id=$2 RETURNING last_read_at',[id,user.id]);
+    for(const target of await recipients(id,user.id))socketServer?.to(`user:${target}`).emit('message:read',{conversationId:id,userId:user.id,readAt:updated.rows[0].last_read_at});return {ok:true};
+  });
+
+  app.get('/api/conversations/:id/presence',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!await membership(id,user.id))return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const allowed=await recipients(id,user.id),online=new Set(await redis.smembers('presence:users'));return {onlineUserIds:allowed.filter(value=>online.has(value))};
+  });
+
+  app.patch('/api/conversations/:id/mute',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!await membership(id,user.id))return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const parsed=z.object({minutes:z.number().int().min(0).max(10080)}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_MUTE');
+    const updated=await pool.query("UPDATE conversation_members SET muted_until=CASE WHEN $3::int=0 THEN NULL ELSE now()+($3::int||' minutes')::interval END WHERE conversation_id=$1 AND user_id=$2 RETURNING muted_until AS \"mutedUntil\"",[id,user.id,parsed.data.minutes]);return updated.rows[0];
+  });
+
+  app.post('/api/conversations/:id/members',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');if(member.kind!=='group'||member.role!=='admin')return fail(reply,403,'ADMIN_REQUIRED');
+    const parsed=z.object({userId:uuid}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_USER');const target=parsed.data.userId;
+    if(!await friends(user.id,target)||await blocked(user.id,target))return fail(reply,403,'FRIENDSHIP_REQUIRED');
+    const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT id FROM conversations WHERE id=$1 FOR UPDATE',[id]);
+      const acting=await client.query("SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND role='admin'",[id,user.id]);if(!acting.rowCount){await client.query('ROLLBACK');return fail(reply,403,'ADMIN_REQUIRED');}
+      const current=await client.query('SELECT user_id FROM conversation_members WHERE conversation_id=$1',[id]);if((current.rowCount??0)>=25){await client.query('ROLLBACK');return fail(reply,400,'GROUP_FULL');}
+      const ids=current.rows.map(row=>row.user_id as string);const blocks=await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=ANY($2::uuid[])) OR (blocked_id=$1 AND blocker_id=ANY($2::uuid[])) LIMIT 1',[target,ids]);if(blocks.rowCount){await client.query('ROLLBACK');return fail(reply,403,'BLOCKED_MEMBERS');}
+      await client.query('INSERT INTO conversation_members(conversation_id,user_id) VALUES($1,$2)',[id,target]);await client.query('COMMIT');return reply.code(201).send({ok:true});
+    }catch(cause:any){await client.query('ROLLBACK');if(cause?.code==='23505')return fail(reply,409,'ALREADY_MEMBER');throw cause;}finally{client.release();}
+  });
+
+  app.delete('/api/conversations/:id/members/:userId',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const {id,userId}=request.params as {id:string;userId:string};const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');if(member.kind!=='group')return fail(reply,400,'NOT_GROUP');if(!uuid.safeParse(userId).success)return fail(reply,400,'INVALID_USER');if(userId!==user.id&&member.role!=='admin')return fail(reply,403,'ADMIN_REQUIRED');
+    const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT id FROM conversations WHERE id=$1 FOR UPDATE',[id]);const target=await client.query('SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 FOR UPDATE',[id,userId]);if(!target.rowCount){await client.query('ROLLBACK');return fail(reply,404,'MEMBER_NOT_FOUND');}
+      const acting=await client.query('SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[id,user.id]);if(!acting.rowCount||userId!==user.id&&acting.rows[0].role!=='admin'){await client.query('ROLLBACK');return fail(reply,403,'ADMIN_REQUIRED');}
+      if(target.rows[0].role==='admin'){const count=await client.query("SELECT count(*)::int AS count FROM conversation_members WHERE conversation_id=$1 AND role='admin'",[id]);if(count.rows[0].count<=1){await client.query('ROLLBACK');return fail(reply,409,'LAST_ADMIN');}}
+      await client.query('DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[id,userId]);await client.query('COMMIT');socketServer?.to(`user:${userId}`).emit('conversation:removed',{conversationId:id});return {ok:true};
+    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+  });
+
+  app.patch('/api/conversations/:id/members/:userId',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const {id,userId}=request.params as {id:string;userId:string};const member=await membership(id,user.id);if(!member||member.kind!=='group'||member.role!=='admin')return fail(reply,403,'ADMIN_REQUIRED');if(!uuid.safeParse(userId).success)return fail(reply,400,'INVALID_USER');
+    const parsed=z.object({role:z.enum(['admin','member'])}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_ROLE');
+    const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT id FROM conversations WHERE id=$1 FOR UPDATE',[id]);
+      const acting=await client.query("SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND role='admin'",[id,user.id]);if(!acting.rowCount){await client.query('ROLLBACK');return fail(reply,403,'ADMIN_REQUIRED');}
+      const target=await client.query('SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[id,userId]);if(!target.rowCount){await client.query('ROLLBACK');return fail(reply,404,'MEMBER_NOT_FOUND');}
+      if(parsed.data.role==='member'&&target.rows[0].role==='admin'){const count=await client.query("SELECT count(*)::int AS count FROM conversation_members WHERE conversation_id=$1 AND role='admin'",[id]);if(count.rows[0].count<=1){await client.query('ROLLBACK');return fail(reply,409,'LAST_ADMIN');}}
+      await client.query('UPDATE conversation_members SET role=$3 WHERE conversation_id=$1 AND user_id=$2',[id,userId,parsed.data.role]);await client.query('COMMIT');return {ok:true};
+    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+  });
+
+  app.post('/api/messages/:id/report',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return fail(reply,400,'INVALID_ID');
+    const message=await pool.query('SELECT conversation_id FROM messages WHERE id=$1 AND deleted_at IS NULL',[id]);if(!message.rowCount)return fail(reply,404,'MESSAGE_NOT_FOUND');if(!await membership(message.rows[0].conversation_id,user.id))return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const parsed=z.object({reason:z.string().trim().min(3).max(500)}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_REPORT');
+    await pool.query('INSERT INTO message_reports(message_id,reporter_id,reason) VALUES($1,$2,$3) ON CONFLICT(message_id,reporter_id) DO UPDATE SET reason=EXCLUDED.reason',[id,user.id,parsed.data.reason]);return reply.code(202).send({ok:true});
+  });
+}

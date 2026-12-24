@@ -1,0 +1,22 @@
+import { request } from './api';
+
+export type Conversation={id:string;kind:'direct'|'group';name:string|null;createdAt:string;role:'member'|'admin';otherId:string|null;otherName:string|null;unreadCount:number;lastMessage:string|null;mutedUntil:string|null};
+export type ConversationMember={id:string;role:'member'|'admin';joinedAt:string;lastReadAt:string;visibleName:string|null;avatarUrl:string|null};
+export type ConversationDetail={id:string;kind:'direct'|'group';name:string|null;role:'member'|'admin';otherId:string|null;members:ConversationMember[]};
+export type Message={id:string;conversationId:string;senderId:string|null;senderName:string|null;kind:'text'|'image'|'attachment'|'game_invite';body:string|null;assetId:string|null;gameId:string|null;roomCode:string|null;createdAt:string;readBy:{userId:string;readAt:string}[]};
+export type MessageInput={kind:'text';body:string}|{kind:'image'|'attachment';assetId:string;body?:string}|{kind:'game_invite';roomCode:string;gameId:string;body?:string};
+export const messageApi={
+  list:()=>request<{items:Conversation[]}>('/conversations'),
+  direct:(userId:string)=>request<{id:string}>('/conversations/direct',{method:'POST',body:JSON.stringify({userId})}),
+  group:(name:string,memberIds:string[])=>request<{id:string}>('/conversations/groups',{method:'POST',body:JSON.stringify({name,memberIds})}),
+  detail:(id:string)=>request<ConversationDetail>(`/conversations/${id}`),
+  messages:(id:string,cursor?:string)=>request<{items:Message[];nextCursor:string|null}>(`/conversations/${id}/messages${cursor?`?cursor=${encodeURIComponent(cursor)}`:''}`),
+  send:(id:string,message:MessageInput)=>request<Message>(`/conversations/${id}/messages`,{method:'POST',body:JSON.stringify(message)}),
+  read:(id:string)=>request<{ok:boolean}>(`/conversations/${id}/read`,{method:'POST',body:'{}'}),
+  presence:(id:string)=>request<{onlineUserIds:string[]}>(`/conversations/${id}/presence`),
+  mute:(id:string,minutes:number)=>request<{mutedUntil:string|null}>(`/conversations/${id}/mute`,{method:'PATCH',body:JSON.stringify({minutes})}),
+  invite:(id:string,userId:string)=>request<{ok:boolean}>(`/conversations/${id}/members`,{method:'POST',body:JSON.stringify({userId})}),
+  remove:(id:string,userId:string)=>request<{ok:boolean}>(`/conversations/${id}/members/${userId}`,{method:'DELETE'}),
+  role:(id:string,userId:string,role:'admin'|'member')=>request<{ok:boolean}>(`/conversations/${id}/members/${userId}`,{method:'PATCH',body:JSON.stringify({role})}),
+  report:(id:string,reason:string)=>request<{ok:boolean}>(`/messages/${id}/report`,{method:'POST',body:JSON.stringify({reason})})
+};

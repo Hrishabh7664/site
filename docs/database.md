@@ -8,4 +8,6 @@ Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls
 
 `0009_social_graph.sql` adds friend requests, normalized friendships, blocks and user reports. It does not rewrite account or post records.
 
+`0010_messaging.sql` adds direct and group conversations, membership and read state, messages, and message reports. It is additive; existing accounts and posts remain intact.
+
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.

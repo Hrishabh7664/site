@@ -34,8 +34,8 @@ function canRead(post:PostAccess){return !post.deleted_at&&!post.is_blocked&&(!p
 function canInteract(post:PostAccess){return !post.community_id||Boolean(post.viewer_role);}
 async function isOwner(post:PostAccess,userId:string){if(post.author_id===userId)return true;if(!post.anonymous)return false;const found=await pool.query('SELECT 1 FROM anonymous_post_authors WHERE post_id=$1 AND user_id=$2',[post.id,userId]);return Boolean(found.rowCount);}
 function isModerator(post:PostAccess,user:Viewer){return ['admin','super_admin'].includes(user.role)||['moderator','admin'].includes(post.viewer_role??'');}
-function decodeCursor(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{const parsed=JSON.parse(Buffer.from(raw,'base64url').toString());if(typeof parsed.t!=='string'||!uuid.safeParse(parsed.id).success||!Number.isFinite(parsed.s)||!Number.isFinite(parsed.p))return false;return parsed as {t:string;id:string;s:number;p:number};}catch{return false;}}
-function encodeCursor(row:{created_at:Date;id:string;score:number;pinned:number}){return Buffer.from(JSON.stringify({t:row.created_at.toISOString(),id:row.id,s:row.score,p:row.pinned})).toString('base64url');}
+function decodeCursor(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{return uuid.parse(Buffer.from(raw,'base64url').toString());}catch{return false;}}
+function encodeCursor(id:string){return Buffer.from(id).toString('base64url');}
 
 async function summaries(ids:string[],userId:string){
   if(!ids.length)return [];
@@ -82,14 +82,15 @@ export function postRoutes(app:FastifyInstance){
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$1 AND b.blocker_id=coalesce(p.author_id,apa.user_id)))
         AND ($2::text IS NULL OR c.slug=$2) AND ($3::text IS NULL OR to_tsvector('simple',p.body) @@ plainto_tsquery('simple',$3))
         AND (NOT $4::boolean OR EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=$1))
-    ) SELECT id,created_at,score,pinned FROM ranked WHERE
-      ($5::timestamptz IS NULL OR
-        (CASE WHEN $8::text='trending' THEN (pinned,score,created_at,id)<($9::int,$6::int,$5::timestamptz,$7::uuid)
-         ELSE (pinned,created_at,id)<($9::int,$5::timestamptz,$7::uuid) END))
-      ORDER BY pinned DESC,${sort==='trending'?'score DESC,':''}created_at DESC,id DESC LIMIT $10`,
-      [user.id,community??null,q||null,saved??false,cursor?.t??null,cursor?.s??null,cursor?.id??null,sort,cursor?.p??null,limit+1]);
+    ), anchor AS (SELECT id,created_at,score,pinned FROM ranked WHERE id=$5::uuid)
+      SELECT r.id,r.created_at,r.score,r.pinned FROM ranked r LEFT JOIN anchor a ON true WHERE
+      ($5::uuid IS NULL OR
+        (CASE WHEN $6::text='trending' THEN (r.pinned,r.score,r.created_at,r.id)<(a.pinned,a.score,a.created_at,a.id)
+         ELSE (r.pinned,r.created_at,r.id)<(a.pinned,a.created_at,a.id) END))
+      ORDER BY r.pinned DESC,${sort==='trending'?'r.score DESC,':''}r.created_at DESC,r.id DESC LIMIT $7`,
+      [user.id,community??null,q||null,saved??false,cursor,sort,limit+1]);
     const page=found.rows.slice(0,limit);const items=await summaries(page.map(row=>row.id),user.id);
-    return {items,nextCursor:found.rows.length>limit?encodeCursor(page.at(-1)):null};
+    return {items,nextCursor:found.rows.length>limit?encodeCursor(page.at(-1).id):null};
   });
 
   app.post('/api/posts',async(request,reply)=>{
@@ -104,7 +105,7 @@ export function postRoutes(app:FastifyInstance){
       if(anonymous)await client.query('INSERT INTO anonymous_post_authors(post_id,user_id) VALUES($1,$2)',[id,user.id]);
       if(pollOptions)for(let i=0;i<pollOptions.length;i++)await client.query('INSERT INTO poll_options(post_id,label,position) VALUES($1,$2,$3)',[id,pollOptions[i],i]);
       for(const assetId of attachmentIds){const linked=await client.query(`INSERT INTO post_attachments(post_id,asset_id)
-        SELECT $1,a.id FROM media_assets a WHERE a.id=$2 AND a.owner_id=$3 AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id) RETURNING asset_id`,[id,assetId,user.id]);if(!linked.rowCount){await client.query('ROLLBACK');return error(reply,400,'INVALID_ATTACHMENT');}}
+        SELECT $1,a.id FROM media_assets a WHERE a.id=$2 AND a.owner_id=$3 AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id) AND NOT EXISTS(SELECT 1 FROM messages msg WHERE msg.asset_id=a.id) RETURNING asset_id`,[id,assetId,user.id]);if(!linked.rowCount){await client.query('ROLLBACK');return error(reply,400,'INVALID_ATTACHMENT');}}
       await client.query('COMMIT');return reply.code(201).send((await summaries([id],user.id))[0]);
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
@@ -190,10 +191,10 @@ export function postRoutes(app:FastifyInstance){
       (SELECT coalesce(sum(v.value),0)::int FROM comment_votes v WHERE v.comment_id=pc.id) AS score,
       (SELECT value FROM comment_votes v WHERE v.comment_id=pc.id AND v.user_id=$2) AS "viewerVote"
       FROM post_comments pc LEFT JOIN users u ON u.id=pc.author_id LEFT JOIN anonymous_comment_authors aca ON aca.comment_id=pc.id
-      WHERE pc.post_id=$1 AND pc.deleted_at IS NULL AND ($3::timestamptz IS NULL OR (pc.created_at,pc.id)>($3::timestamptz,$4::uuid))
+      WHERE pc.post_id=$1 AND pc.deleted_at IS NULL AND ($3::uuid IS NULL OR (pc.created_at,pc.id)>(SELECT created_at,id FROM post_comments WHERE id=$3::uuid AND post_id=$1))
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(pc.author_id,aca.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(pc.author_id,aca.user_id)))
-      ORDER BY pc.created_at,pc.id LIMIT $5`,[id,user.id,cursor?.t??null,cursor?.id??null,parsed.data.limit+1]);
-    const items=found.rows.slice(0,parsed.data.limit);return {items,nextCursor:found.rows.length>parsed.data.limit?encodeCursor({created_at:items.at(-1).createdAt,id:items.at(-1).id,score:0,pinned:0}):null};
+      ORDER BY pc.created_at,pc.id LIMIT $4`,[id,user.id,cursor,parsed.data.limit+1]);
+    const items=found.rows.slice(0,parsed.data.limit);return {items,nextCursor:found.rows.length>parsed.data.limit?encodeCursor(items.at(-1).id):null};
   });
 
   app.post('/api/posts/:id/comments',async(request,reply)=>{

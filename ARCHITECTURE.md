@@ -1,6 +1,6 @@
 # Architecture status
 
-Status labels describe evidence in this checkout at `e020f9d`; they are not roadmap promises.
+Status labels describe evidence in this checkout; they are not roadmap promises.
 
 ## Domain map
 
@@ -14,7 +14,7 @@ Status labels describe evidence in this checkout at `e020f9d`; they are not road
 | College Corner | provisional | Described in `README.md`; no related routes or tables found |
 | Confessions | provisional | Described in `README.md`; no related routes or tables found |
 | Friendships | verified locally | `apps/server/src/socialGraph.ts`, `apps/server/migrations/0009_social_graph.sql`, `apps/web/src/components/friends/` |
-| Conversations | provisional | Described in `README.md`; no related routes or tables found |
+| Conversations | verified locally | `apps/server/src/messaging.ts`, `apps/server/migrations/0010_messaging.sql`, `apps/web/src/components/messages/` |
 | Leaderboards | provisional | Described in `README.md`; `/api/session/result` is explicitly not implemented |
 | Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |
 | Tournaments | provisional | Described in `README.md`; no tournament route, table, or module found |
@@ -33,6 +33,8 @@ There is no implemented Types → Config → Repo → Service → Runtime → UI
 | --- | --- |
 | Client → server | `room:subscribe` `{code}`, `room:unsubscribe` `{code}`, `rtc:signal` `{code,targetUserId,signal}` |
 | Server → client | `presence:update`, `room:created`, `room:removed`, `room:state`, `room:closed`, `match:starting`, `rtc:signal` |
+
+Messaging adds client events `conversation:subscribe`, `conversation:unsubscribe`, `message:send`, and `message:typing`, plus server events `message:new`, `message:typing`, and `message:presence`. See [messaging contract](docs/messaging.md).
 
 The lobby coordinates rooms and relays WebRTC signaling; it does not simulate game state. The Slither host runs the game model in its browser and peers exchange game state through the peer session. This is **verified** in `apps/games/slither/src/GameCanvas.tsx` and `apps/games/slither/src/net/peerSession.ts`.
 

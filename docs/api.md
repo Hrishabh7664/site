@@ -10,5 +10,8 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | Posts and comments | `GET/POST /posts`, `GET/PATCH/DELETE /posts/:id`, `PUT /posts/:id/vote`, `/posts/:id/save`, `/posts/:id/poll`, `/posts/:id/pin`, `POST /posts/:id/report`, `GET/POST /posts/:id/comments`, `PATCH/DELETE /comments/:id`, `PUT /comments/:id/vote` |
 | Media | `POST /media`, `GET/DELETE /media/:id` |
 | Friends and blocks | `GET /friends`, `/friends/requests`, `/friends/status/:userId`, `/friends/mutual/:userId`, `POST /friends/requests`, `/friends/requests/:id/accept|reject|cancel`, `DELETE /friends/:userId`, `GET/POST /blocks`, `DELETE /blocks/:userId`, `POST /users/:userId/report` |
+| Messaging | `GET /conversations`, `POST /conversations/direct`, `POST /conversations/groups`, `GET /conversations/:id`, `GET/POST /conversations/:id/messages`, `POST /conversations/:id/read`, `GET /conversations/:id/presence`, `PATCH /conversations/:id/mute`, `POST /conversations/:id/members`, `DELETE/PATCH /conversations/:id/members/:userId`, `POST /messages/:id/report` |
 
 Validation failures and authorization failures return an `error` object with `code` and `message`. Integration tests in `apps/server/tests` exercise request bodies, authorization, and response shapes. The Socket.IO arcade handshake uses the same access token as the website.
+
+See [messaging.md](messaging.md) for message kinds, membership rules, and Socket.IO events.

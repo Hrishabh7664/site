@@ -32,7 +32,19 @@ test('posts, anonymous identity, polls, comments, votes, saves and private scope
   assert.equal(comments.data.items.find(item=>item.id===comment.data.id).authorId,null);
   const nested=await call(`/posts/${id}/comments`,'POST',{body:'Nested reply',parentId:comment.data.id},bob);
   assert.equal(nested.status,201);
+  const commentPage=await call(`/posts/${id}/comments?limit=1`,'GET',undefined,bob);
+  assert.ok(commentPage.data.nextCursor);
+  const nextCommentPage=await call(`/posts/${id}/comments?limit=1&cursor=${encodeURIComponent(commentPage.data.nextCursor)}`,'GET',undefined,bob);
+  assert.equal(nextCommentPage.status,200);assert.notEqual(commentPage.data.items[0].id,nextCommentPage.data.items[0].id);
   assert.equal((await call(`/comments/${comment.data.id}`,'PATCH',{body:'Unauthorized'},bob)).status,403);
+  const cursorText=`Cursor integration ${Date.now()}`;
+  const cursorA=await call('/posts','POST',{body:`${cursorText} A`},alice);
+  const cursorB=await call('/posts','POST',{body:`${cursorText} B`},alice);
+  assert.equal(cursorA.status,201);assert.equal(cursorB.status,201);
+  const postPage=await call(`/posts?q=${encodeURIComponent(cursorText)}&limit=1`,'GET',undefined,bob);
+  assert.ok(postPage.data.nextCursor);
+  const nextPostPage=await call(`/posts?q=${encodeURIComponent(cursorText)}&limit=1&cursor=${encodeURIComponent(postPage.data.nextCursor)}`,'GET',undefined,bob);
+  assert.equal(nextPostPage.status,200);assert.notEqual(postPage.data.items[0].id,nextPostPage.data.items[0].id);
   const poll=await call('/posts','POST',{body:'Choose a study time',kind:'poll',pollOptions:['Morning','Evening'],anonymous:false},alice);
   assert.equal(poll.status,201);assert.equal(poll.data.pollOptions.length,2);
   const selected=await call(`/posts/${poll.data.id}/poll`,'PUT',{optionId:poll.data.pollOptions[0].id},bob);
@@ -61,5 +73,7 @@ test('posts, anonymous identity, polls, comments, votes, saves and private scope
   assert.equal((await call(`/posts/${poll.data.id}`,'DELETE',undefined,alice)).status,200);
   assert.equal((await call(`/posts/${poll.data.id}`,'GET',undefined,bob)).status,404);
   assert.equal((await call(`/posts/${attachmentPost.data.id}`,'DELETE',undefined,alice)).status,200);
+  assert.equal((await call(`/posts/${cursorA.data.id}`,'DELETE',undefined,alice)).status,200);
+  assert.equal((await call(`/posts/${cursorB.data.id}`,'DELETE',undefined,alice)).status,200);
   assert.equal((await fetch(`${base}/api/media/${uploaded.id}`,{headers:{Authorization:`Bearer ${bob}`}})).status,404);
 });
