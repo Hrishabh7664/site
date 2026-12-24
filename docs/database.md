@@ -10,4 +10,6 @@ Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls
 
 `0010_messaging.sql` adds direct and group conversations, membership and read state, messages, and message reports. It is additive; existing accounts and posts remain intact.
 
+`0011_confessions.sql` adds the confession subtype and category constraint. Confession posts reuse anonymous author mappings, votes, comments, reports, and identity review audits from `0007`.
+
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.

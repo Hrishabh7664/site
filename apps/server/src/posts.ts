@@ -79,6 +79,7 @@ export function postRoutes(app:FastifyInstance){
       FROM posts p LEFT JOIN communities c ON c.id=p.community_id LEFT JOIN anonymous_post_authors apa ON apa.post_id=p.id
       LEFT JOIN community_memberships m ON m.community_id=p.community_id AND m.user_id=$1
       WHERE p.deleted_at IS NULL AND (p.community_id IS NULL OR c.visibility='public' OR m.id IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM confessions cf WHERE cf.post_id=p.id)
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$1 AND b.blocker_id=coalesce(p.author_id,apa.user_id)))
         AND ($2::text IS NULL OR c.slug=$2) AND ($3::text IS NULL OR to_tsvector('simple',p.body) @@ plainto_tsquery('simple',$3))
         AND (NOT $4::boolean OR EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=$1))
@@ -202,7 +203,9 @@ export function postRoutes(app:FastifyInstance){
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
     const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');if(!canRead(post))return error(reply,403,'COMMUNITY_PRIVATE');if(!canInteract(post))return error(reply,403,'MEMBERSHIP_REQUIRED');
     const parsed=commentBody.safeParse(request.body);if(!parsed.success)return error(reply,400,'INVALID_COMMENT');
-    const {body,parentId,anonymous}=parsed.data;
+    const {body,parentId}=parsed.data;
+    const confession=await pool.query('SELECT 1 FROM confessions WHERE post_id=$1',[id]);
+    const anonymous=Boolean(confession.rowCount)||parsed.data.anonymous;
     if(parentId){const parent=await pool.query('SELECT 1 FROM post_comments WHERE id=$1 AND post_id=$2 AND deleted_at IS NULL',[parentId,id]);if(!parent.rowCount)return error(reply,400,'INVALID_PARENT');}
     const client=await pool.connect();try{await client.query('BEGIN');const inserted=await client.query('INSERT INTO post_comments(post_id,parent_id,author_id,anonymous,body) VALUES($1,$2,$3,$4,$5) RETURNING id',[id,parentId??null,anonymous?null:user.id,anonymous,body]);
       const commentId=inserted.rows[0].id;if(anonymous)await client.query('INSERT INTO anonymous_comment_authors(comment_id,user_id) VALUES($1,$2)',[commentId,user.id]);await client.query('COMMIT');return reply.code(201).send({id:commentId});

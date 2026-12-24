@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Bookmark, MessageCircle, Plus, Search, Send } from 
 import { Link } from '../../lib/router';
 import { communityApi, type Community } from '../../services/communityApi';
 import { deleteStagedFile, loadPostFile, postApi, uploadPostFile, type Post, type PostComment } from '../../services/postApi';
+import { TopConfession } from '../confessions/ConfessionsPage';
 
 const cache=new Map<string,{at:number;posts:Post[];cursor:string|null}>();
 
@@ -56,6 +57,7 @@ export default function FeedPage({communitySlug,canPost=true}:{communitySlug?:st
   async function edit(post:Post){const body=window.prompt('Edit post',post.body);if(body===null||!body.trim()||body===post.body)return;try{const updated=await postApi.update(post.id,body.trim());replace(post.id,()=>updated);}catch(cause){setActionError((cause as Error).message);}}
   async function report(post:Post){const reason=window.prompt('Why are you reporting this post?');if(!reason)return;try{await postApi.report(post.id,reason);setActionError('Report submitted for review.');}catch(cause){setActionError((cause as Error).message);}}
   return <div className="feed-layout"><section className="feed-column"><div className="welcome-row"><div><span className="eyebrow">CAMPUS FEED</span><h1>{communitySlug?'Community discussion':'Your campus, in conversation'}<span className="title-dot">.</span></h1><p>Share questions, ideas, and moments with students.</p></div></div>
+    {!communitySlug&&<TopConfession/>}
     {canPost?<form className="social-composer" onSubmit={create}><label htmlFor="post-body">Share something with your campus</label><textarea id="post-body" value={draft} onChange={event=>setDraft(event.target.value)} maxLength={10000} placeholder="What is on your mind?" required/>
       <div className="social-compose-options"><select aria-label="Post type" value={kind} onChange={event=>setKind(event.target.value as typeof kind)}><option value="text">Post</option><option value="question">Question</option><option value="poll">Poll</option></select>{!communitySlug&&<select aria-label="Post community" value={target} onChange={event=>setTarget(event.target.value)}><option value="">Campus-wide</option>{communities.map(group=><option key={group.id} value={group.slug}>{group.name}</option>)}</select>}<label className="social-check"><input type="checkbox" checked={anonymous} onChange={event=>setAnonymous(event.target.checked)}/> Anonymous</label></div>
       {kind==='poll'&&<div className="social-poll-editor">{pollOptions.map((option,index)=><input key={index} aria-label={`Poll option ${index+1}`} value={option} maxLength={160} required onChange={event=>setPollOptions(old=>old.map((value,i)=>i===index?event.target.value:value))}/>)}{pollOptions.length<10&&<button type="button" onClick={()=>setPollOptions(old=>[...old,''])}>Add option</button>}</div>}

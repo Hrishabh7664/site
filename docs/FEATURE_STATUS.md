@@ -11,7 +11,8 @@
 | Post attachments | Local Compose storage and authenticated downloads implemented; production storage deferred | `apps/server/src/media.ts`, `apps/server/src/services/mediaStorage.ts`, `docs/media.md` |
 | Friends, requests, blocks, reports | Implemented locally; API and desktop/mobile browser-tested | `apps/server/src/socialGraph.ts`, `apps/server/tests/socialGraph.integration.test.mjs`, `apps/web/src/components/friends/` |
 | Direct and group messaging | Implemented locally with persistent history, attachments, presence, read state, reports, and browser tests | `apps/server/migrations/0010_messaging.sql`, `apps/server/src/messaging.ts`, `apps/server/tests/messaging.integration.test.mjs`, `apps/web/tests/e2e/messages.spec.ts` |
-| Confessions, College Corner, Tech Hub, notifications | Pending Phase 2 modules; current pages may show samples | No persistent routes or migrations yet |
+| Anonymous confessions | Implemented locally with rankings, anonymous comments, top item on feed, reports and audited identity review | `apps/server/migrations/0011_confessions.sql`, `apps/server/src/confessions.ts`, `apps/server/tests/confessions.integration.test.mjs`, `apps/web/tests/e2e/confessions.spec.ts` |
+| College Corner, Tech Hub, notifications | Pending Phase 2 modules; current pages may show samples | No persistent routes or migrations yet |
 | Tournaments and result persistence | Not implemented | `/api/session/result` returns 501 |
 
 Signup, email verification, profile editing, student search, communities, campus posts, comments, local PDF attachments, friend requests, friends-only profiles, and blocking are covered by desktop and mobile Playwright tests against local Docker Compose and Mailpit. Live production email delivery remains unverified.
