@@ -50,6 +50,8 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:-CampusVerse <no-reply@local.test>}
       MEDIA_STORAGE_DIR: /app/uploads
+      MEDIA_STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:-local}
+      GCS_BUCKET: ${GCS_BUCKET:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -20,4 +20,6 @@ Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls
 
 `0015_notifications.sql` adds recipient-owned notifications with a unique source key and per-type preferences. It is additive; existing accounts, posts, and conversations are retained.
 
+`0016_media_cleanup.sql` adds durable object-deletion jobs. It does not modify stored media or account rows.
+
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.

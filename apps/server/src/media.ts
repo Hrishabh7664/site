@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { pool } from './db/clients.js';
 import { session } from './auth.js';
 import { detectMime, mediaStorage } from './services/mediaStorage.js';
+import { drainMediaCleanup, enqueueMediaDeletion } from './services/mediaCleanup.js';
 
 function fail(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function user(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const account=await session(app,request);if(!account){fail(reply,401,'UNAUTHORIZED');return null;}return account;}
@@ -19,7 +20,7 @@ export function mediaRoutes(app:FastifyInstance){
     const filename=raw.replace(/[\\/\x00-\x1f\x7f]/g,'_').slice(0,160)||'attachment';
     const id=randomUUID();await mediaStorage.put(id,data);
     try{await pool.query('INSERT INTO media_assets(id,owner_id,storage_key,filename,mime_type,byte_size) VALUES($1,$2,$3,$4,$5,$6)',[id,account.id,id,filename,mime,data.length]);}
-    catch(cause){await mediaStorage.delete(id);throw cause;}
+    catch(cause){try{await mediaStorage.delete(id);}catch{await pool.query('INSERT INTO media_cleanup_jobs(storage_key) VALUES($1) ON CONFLICT DO NOTHING',[id]);}throw cause;}
     return reply.code(201).send({id,filename,mimeType:mime,byteSize:data.length});
   });
 
@@ -48,7 +49,11 @@ export function mediaRoutes(app:FastifyInstance){
   app.delete('/api/media/:id',async(request,reply)=>{
     const account=await user(app,request,reply);if(!account)return reply;
     const id=(request.params as {id:string}).id;if(!z.string().uuid().safeParse(id).success)return fail(reply,400,'INVALID_ID');
-    const result=await pool.query('DELETE FROM media_assets WHERE id=$1 AND owner_id=$2 AND NOT EXISTS(SELECT 1 FROM post_attachments WHERE asset_id=$1) AND NOT EXISTS(SELECT 1 FROM messages WHERE asset_id=$1) RETURNING storage_key',[id,account.id]);
-    if(!result.rowCount)return fail(reply,404,'MEDIA_NOT_FOUND');await mediaStorage.delete(result.rows[0].storage_key);return {ok:true};
+    const client=await pool.connect();try{await client.query('BEGIN');
+      const result=await client.query('DELETE FROM media_assets WHERE id=$1 AND owner_id=$2 AND NOT EXISTS(SELECT 1 FROM post_attachments WHERE asset_id=$1) AND NOT EXISTS(SELECT 1 FROM messages WHERE asset_id=$1) RETURNING storage_key',[id,account.id]);
+      if(!result.rowCount){await client.query('ROLLBACK');return fail(reply,404,'MEDIA_NOT_FOUND');}
+      await enqueueMediaDeletion(client,[result.rows[0].storage_key]);await client.query('COMMIT');
+    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+    try{await drainMediaCleanup();}catch{app.log.error('Media cleanup scheduling failed');}return {ok:true};
   });
 }

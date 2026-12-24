@@ -15,6 +15,7 @@ import { collegeCornerRoutes } from "./collegeCorner.js";
 import { discoveryRoutes } from "./discovery.js";
 import { techHubRoutes } from "./techHub.js";
 import { notificationRoutes, setNotificationIO } from "./notifications.js";
+import { drainMediaCleanup } from "./services/mediaCleanup.js";
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
@@ -57,4 +58,7 @@ io.on("connection",async socket=>{const user=socket.data.user as PlayerSummary;s
  socket.on("room:subscribe",async({code}:{code:string})=>{const room=await getRoom(String(code).toUpperCase());if(!room?.players.some(p=>p.id===user.id))return;socket.join(`room:${room.code}`);socket.emit("room:state",room);});socket.on("room:unsubscribe",({code}:{code:string})=>socket.leave(`room:${String(code).toUpperCase()}`));socket.on("rtc:signal",async({code,targetUserId,signal}:{code:string;targetUserId:string;signal:unknown})=>{const room=await getRoom(String(code).toUpperCase());if(room?.players.some(p=>p.id===user.id)&&room.players.some(p=>p.id===targetUserId))io.to(`user:${targetUserId}`).emit("rtc:signal",{fromUserId:user.id,signal});});
  socket.on("disconnect",async()=>{const current=userSockets.get(user.id);current?.delete(socket.id);if(!current?.size){userSockets.delete(user.id);await redis.srem("presence:users",user.id);await emitMemberPresence(user.id,false);await leaveCurrent(user.id);}await broadcastPresence();});
 });
+const cleanupTimer=setInterval(()=>{void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));},60*60*1000);
+cleanupTimer.unref();app.addHook('onClose',async()=>clearInterval(cleanupTimer));
 await app.listen({port,host:"0.0.0.0"});
+void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));
