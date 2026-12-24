@@ -15,7 +15,7 @@ const commentBody = z.object({body:z.string().trim().min(1).max(4000),parentId:u
 const editBody = z.object({body:z.string().trim().min(1).max(10000)}).strict();
 const reasonBody = z.object({reason:z.string().trim().min(3).max(500)}).strict();
 type Viewer = {id:string;role:string};
-type PostAccess = {id:string;author_id:string|null;anonymous:boolean;community_id:string|null;visibility:string|null;viewer_role:string|null;deleted_at:Date|null;kind:string};
+type PostAccess = {id:string;author_id:string|null;anonymous:boolean;community_id:string|null;visibility:string|null;viewer_role:string|null;deleted_at:Date|null;kind:string;is_blocked:boolean};
 
 function error(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function viewer(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply):Promise<Viewer|null>{
@@ -23,12 +23,14 @@ async function viewer(app:FastifyInstance,request:FastifyRequest,reply:FastifyRe
   const found=await pool.query('SELECT role FROM users WHERE id=$1',[user.id]);return {id:user.id,role:found.rows[0].role};
 }
 async function access(postId:string,userId:string):Promise<PostAccess|null>{
-  const found=await pool.query(`SELECT p.id,p.author_id,p.anonymous,p.community_id,p.deleted_at,p.kind,c.visibility,m.role AS viewer_role
+  const found=await pool.query(`SELECT p.id,p.author_id,p.anonymous,p.community_id,p.deleted_at,p.kind,c.visibility,m.role AS viewer_role,
+    EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(p.author_id,apa.user_id))) AS is_blocked
     FROM posts p LEFT JOIN communities c ON c.id=p.community_id
+    LEFT JOIN anonymous_post_authors apa ON apa.post_id=p.id
     LEFT JOIN community_memberships m ON m.community_id=p.community_id AND m.user_id=$2
     WHERE p.id=$1`,[postId,userId]);return found.rows[0]??null;
 }
-function canRead(post:PostAccess){return !post.deleted_at && (!post.community_id||post.visibility==='public'||Boolean(post.viewer_role));}
+function canRead(post:PostAccess){return !post.deleted_at&&!post.is_blocked&&(!post.community_id||post.visibility==='public'||Boolean(post.viewer_role));}
 function canInteract(post:PostAccess){return !post.community_id||Boolean(post.viewer_role);}
 async function isOwner(post:PostAccess,userId:string){if(post.author_id===userId)return true;if(!post.anonymous)return false;const found=await pool.query('SELECT 1 FROM anonymous_post_authors WHERE post_id=$1 AND user_id=$2',[post.id,userId]);return Boolean(found.rowCount);}
 function isModerator(post:PostAccess,user:Viewer){return ['admin','super_admin'].includes(user.role)||['moderator','admin'].includes(post.viewer_role??'');}
@@ -49,8 +51,10 @@ async function summaries(ids:string[],userId:string){
     EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=$1) AS saved,
     (SELECT option_id FROM poll_ballots b WHERE b.post_id=p.id AND b.user_id=$1) AS "viewerPollOptionId"
     FROM posts p LEFT JOIN users u ON u.id=p.author_id LEFT JOIN communities c ON c.id=p.community_id
+    LEFT JOIN anonymous_post_authors apa ON apa.post_id=p.id
     LEFT JOIN community_memberships m ON m.community_id=p.community_id AND m.user_id=$1
-    WHERE p.id=ANY($2::uuid[]) AND p.deleted_at IS NULL AND (p.community_id IS NULL OR c.visibility='public' OR m.id IS NOT NULL)`,[userId,ids]);
+    WHERE p.id=ANY($2::uuid[]) AND p.deleted_at IS NULL AND (p.community_id IS NULL OR c.visibility='public' OR m.id IS NOT NULL)
+      AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$1 AND b.blocker_id=coalesce(p.author_id,apa.user_id)))`,[userId,ids]);
   const polls=await pool.query(`SELECT o.id,o.post_id,o.label,o.position,(SELECT count(*)::int FROM poll_ballots b WHERE b.option_id=o.id) AS votes
     FROM poll_options o WHERE o.post_id=ANY($1::uuid[]) ORDER BY o.position`,[ids]);
   const attachments=await pool.query('SELECT pa.post_id,a.id,a.filename,a.mime_type AS "mimeType",a.byte_size AS "byteSize" FROM post_attachments pa JOIN media_assets a ON a.id=pa.asset_id WHERE pa.post_id=ANY($1::uuid[]) ORDER BY a.created_at,a.id',[ids]);
@@ -72,9 +76,10 @@ export function postRoutes(app:FastifyInstance){
       SELECT p.id,p.created_at,CASE WHEN $2::text IS NOT NULL AND p.pinned_at IS NOT NULL THEN 1 ELSE 0 END AS pinned,
         ((SELECT coalesce(sum(v.value),0)::int FROM post_votes v WHERE v.post_id=p.id)
         +(SELECT count(*)::int FROM post_comments pc WHERE pc.post_id=p.id AND pc.deleted_at IS NULL)*2) AS score
-      FROM posts p LEFT JOIN communities c ON c.id=p.community_id
+      FROM posts p LEFT JOIN communities c ON c.id=p.community_id LEFT JOIN anonymous_post_authors apa ON apa.post_id=p.id
       LEFT JOIN community_memberships m ON m.community_id=p.community_id AND m.user_id=$1
       WHERE p.deleted_at IS NULL AND (p.community_id IS NULL OR c.visibility='public' OR m.id IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$1 AND b.blocker_id=coalesce(p.author_id,apa.user_id)))
         AND ($2::text IS NULL OR c.slug=$2) AND ($3::text IS NULL OR to_tsvector('simple',p.body) @@ plainto_tsquery('simple',$3))
         AND (NOT $4::boolean OR EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=$1))
     ) SELECT id,created_at,score,pinned FROM ranked WHERE
@@ -107,7 +112,7 @@ export function postRoutes(app:FastifyInstance){
   app.get('/api/posts/:id',async(request,reply)=>{
     const user=await viewer(app,request,reply);if(!user)return reply;
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
-    const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');if(!canRead(post))return error(reply,403,'COMMUNITY_PRIVATE');
+    const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');if(!canRead(post))return error(reply,403,'POST_UNAVAILABLE');
     return (await summaries([id],user.id))[0];
   });
 
@@ -184,8 +189,9 @@ export function postRoutes(app:FastifyInstance){
       coalesce(pc.author_id=$2,false) OR EXISTS(SELECT 1 FROM anonymous_comment_authors a WHERE a.comment_id=pc.id AND a.user_id=$2) AS "viewerIsAuthor",
       (SELECT coalesce(sum(v.value),0)::int FROM comment_votes v WHERE v.comment_id=pc.id) AS score,
       (SELECT value FROM comment_votes v WHERE v.comment_id=pc.id AND v.user_id=$2) AS "viewerVote"
-      FROM post_comments pc LEFT JOIN users u ON u.id=pc.author_id
+      FROM post_comments pc LEFT JOIN users u ON u.id=pc.author_id LEFT JOIN anonymous_comment_authors aca ON aca.comment_id=pc.id
       WHERE pc.post_id=$1 AND pc.deleted_at IS NULL AND ($3::timestamptz IS NULL OR (pc.created_at,pc.id)>($3::timestamptz,$4::uuid))
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(pc.author_id,aca.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(pc.author_id,aca.user_id)))
       ORDER BY pc.created_at,pc.id LIMIT $5`,[id,user.id,cursor?.t??null,cursor?.id??null,parsed.data.limit+1]);
     const items=found.rows.slice(0,parsed.data.limit);return {items,nextCursor:found.rows.length>parsed.data.limit?encodeCursor({created_at:items.at(-1).createdAt,id:items.at(-1).id,score:0,pinned:0}):null};
   });

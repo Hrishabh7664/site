@@ -9,5 +9,6 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | Communities | `GET /communities`, `POST /communities`, `GET /communities/:slug`, `POST /communities/:slug/join`, `POST /communities/:slug/leave`, `GET /communities/:slug/members`, `PATCH /communities/:slug`, `PATCH /communities/:slug/members/:userId`, `POST /communities/:slug/invite` |
 | Posts and comments | `GET/POST /posts`, `GET/PATCH/DELETE /posts/:id`, `PUT /posts/:id/vote`, `/posts/:id/save`, `/posts/:id/poll`, `/posts/:id/pin`, `POST /posts/:id/report`, `GET/POST /posts/:id/comments`, `PATCH/DELETE /comments/:id`, `PUT /comments/:id/vote` |
 | Media | `POST /media`, `GET/DELETE /media/:id` |
+| Friends and blocks | `GET /friends`, `/friends/requests`, `/friends/status/:userId`, `/friends/mutual/:userId`, `POST /friends/requests`, `/friends/requests/:id/accept|reject|cancel`, `DELETE /friends/:userId`, `GET/POST /blocks`, `DELETE /blocks/:userId`, `POST /users/:userId/report` |
 
 Validation failures and authorization failures return an `error` object with `code` and `message`. Integration tests in `apps/server/tests` exercise request bodies, authorization, and response shapes. The Socket.IO arcade handshake uses the same access token as the website.

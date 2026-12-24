@@ -50,7 +50,9 @@ export function communityRoutes(app:FastifyInstance) {
     if(!community)return fail(reply,404,'COMMUNITY_NOT_FOUND');
     if(!canSee(community))return fail(reply,403,'COMMUNITY_PRIVATE');
     const preview=await pool.query(`SELECT u.id,u.visible_name AS "visibleName",u.avatar_url AS "avatarUrl" FROM community_memberships m JOIN users u ON u.id=m.user_id
-      WHERE m.community_id=$1 AND (u.privacy_profile='college' OR u.id=$2) ORDER BY m.joined_at,m.id LIMIT 10`,[community.id,user.id]);
+      WHERE m.community_id=$1 AND (u.privacy_profile='college' OR u.id=$2 OR (u.privacy_profile='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE f.user_low=least(u.id,$2::uuid) AND f.user_high=greatest(u.id,$2::uuid))))
+      AND (u.id=$2 OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$2)))
+      ORDER BY m.joined_at,m.id LIMIT 10`,[community.id,user.id]);
     return {...community,members:preview.rows};
   });
 
@@ -105,7 +107,8 @@ export function communityRoutes(app:FastifyInstance) {
     const cursor=cursorDecode(parsed.data.cursor);if(cursor===false)return fail(reply,400,'INVALID_CURSOR');
     const found=await pool.query(`SELECT u.id,u.visible_name AS "visibleName",u.avatar_url AS "avatarUrl",m.role,m.joined_at AS "joinedAt",m.id AS "membershipId"
       FROM community_memberships m JOIN users u ON u.id=m.user_id
-      WHERE m.community_id=$1 AND (u.privacy_profile='college' OR u.id=$2)
+      WHERE m.community_id=$1 AND (u.privacy_profile='college' OR u.id=$2 OR (u.privacy_profile='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE f.user_low=least(u.id,$2::uuid) AND f.user_high=greatest(u.id,$2::uuid))))
+        AND (u.id=$2 OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$2)))
         AND ($3::uuid IS NULL OR (m.joined_at,m.id)>(SELECT joined_at,id FROM community_memberships WHERE id=$3::uuid))
       ORDER BY m.joined_at,m.id LIMIT $4`,[community.id,user.id,cursor,parsed.data.limit+1]);
     const page=found.rows.slice(0,parsed.data.limit);

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { pool } from './db/clients.js';
 import { session } from './auth.js';
+import { blocked, friends } from './socialGraph.js';
 
 const idSchema = z.string().uuid();
 const tag = z.string().trim().min(1).max(40);
@@ -42,7 +43,8 @@ export function profileRoutes(app: FastifyInstance) {
     const parsed = z.object({ q: z.string().trim().min(2).max(80) }).safeParse(request.query);
     if (!parsed.success) return failure(reply, 400, 'INVALID_FIELD', 'q');
     const found = await pool.query(`SELECT id,visible_name AS "visibleName",branch,admission_year AS "admissionYear",avatar_url AS "avatarUrl" FROM users
-      WHERE (id=$2 OR privacy_profile='college')
+      WHERE (id=$2 OR privacy_profile='college' OR (privacy_profile='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE f.user_low=least(users.id,$2::uuid) AND f.user_high=greatest(users.id,$2::uuid))))
+        AND (id=$2 OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=users.id) OR (b.blocker_id=users.id AND b.blocked_id=$2)))
         AND (position(lower($1) in lower(coalesce(visible_name,'')))>0 OR (discover_by_name AND position(lower($1) in lower(coalesce(name,'')))>0))
       ORDER BY lower(visible_name),id LIMIT 20`, [parsed.data.q, account.id]);
     return { items: found.rows };
@@ -54,10 +56,11 @@ export function profileRoutes(app: FastifyInstance) {
     const userId = (request.params as { userId: string }).userId;
     if (!idSchema.safeParse(userId).success) return failure(reply, 400, 'INVALID_FIELD', 'userId');
     if (userId === account.id) return (await pool.query(ownSelect, [account.id])).rows[0];
+    if (await blocked(account.id,userId)) return failure(reply, 403, 'PROFILE_UNAVAILABLE');
     const found = await pool.query(publicSelect, [userId]);
     const row = found.rows[0];
     if (!row) return failure(reply, 404, 'PROFILE_NOT_FOUND');
-    if (row.privacyProfile !== 'college') return failure(reply, 403, 'PROFILE_PRIVATE');
+    if (row.privacyProfile === 'private' || (row.privacyProfile === 'friends' && !await friends(account.id,userId))) return failure(reply, 403, 'PROFILE_PRIVATE');
     const { privacyProfile: _, ...visible } = row;
     return visible;
   });

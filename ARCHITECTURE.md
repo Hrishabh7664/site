@@ -13,7 +13,7 @@ Status labels describe evidence in this checkout at `e020f9d`; they are not road
 | Discussion forums | verified locally (community-scoped posts) | Community pages use the same feed routes, membership checks, and post records |
 | College Corner | provisional | Described in `README.md`; no related routes or tables found |
 | Confessions | provisional | Described in `README.md`; no related routes or tables found |
-| Friendships | provisional | Described in `README.md`; no related routes or tables found |
+| Friendships | verified locally | `apps/server/src/socialGraph.ts`, `apps/server/migrations/0009_social_graph.sql`, `apps/web/src/components/friends/` |
 | Conversations | provisional | Described in `README.md`; no related routes or tables found |
 | Leaderboards | provisional | Described in `README.md`; `/api/session/result` is explicitly not implemented |
 | Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |

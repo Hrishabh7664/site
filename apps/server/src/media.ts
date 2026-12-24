@@ -26,12 +26,14 @@ export function mediaRoutes(app:FastifyInstance){
   app.get('/api/media/:id',async(request,reply)=>{
     const account=await user(app,request,reply);if(!account)return reply;
     const id=(request.params as {id:string}).id;if(!z.string().uuid().safeParse(id).success)return fail(reply,400,'INVALID_ID');
-    const found=await pool.query(`SELECT a.storage_key,a.filename,a.mime_type,a.owner_id,p.id AS post_id,p.deleted_at,c.visibility,m.id AS membership_id
+    const found=await pool.query(`SELECT a.storage_key,a.filename,a.mime_type,a.owner_id,p.id AS post_id,p.deleted_at,c.visibility,m.id AS membership_id,
+      EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(p.author_id,apa.user_id))) AS is_blocked
       FROM media_assets a LEFT JOIN post_attachments pa ON pa.asset_id=a.id LEFT JOIN posts p ON p.id=pa.post_id
+      LEFT JOIN anonymous_post_authors apa ON apa.post_id=p.id
       LEFT JOIN communities c ON c.id=p.community_id LEFT JOIN community_memberships m ON m.community_id=p.community_id AND m.user_id=$2
       WHERE a.id=$1`,[id,account.id]);
     const asset=found.rows[0];if(!asset)return fail(reply,404,'MEDIA_NOT_FOUND');
-    if(asset.owner_id!==account.id && (!asset.post_id||asset.deleted_at||asset.visibility==='private'&&!asset.membership_id))return fail(reply,403,'MEDIA_PRIVATE');
+    if(asset.owner_id!==account.id && (!asset.post_id||asset.deleted_at||asset.is_blocked||asset.visibility==='private'&&!asset.membership_id))return fail(reply,403,'MEDIA_PRIVATE');
     if(asset.post_id&&asset.deleted_at)return fail(reply,404,'MEDIA_NOT_FOUND');
     const data=await mediaStorage.get(asset.storage_key);
     reply.header('Content-Type',asset.mime_type).header('Content-Length',String(data.length)).header('X-Content-Type-Options','nosniff').header('Content-Security-Policy','sandbox').header('Cache-Control','private, max-age=300');

@@ -6,4 +6,6 @@
 
 Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls, ballots, comments, votes, saves, reports and identity review audits. `0008_media.sql` adds media assets and post attachments. Both are additive and preserve account IDs. The media bytes live in the separate `media-data` Compose volume.
 
+`0009_social_graph.sql` adds friend requests, normalized friendships, blocks and user reports. It does not rewrite account or post records.
+
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.

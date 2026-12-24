@@ -9,7 +9,8 @@
 | Communities and membership | Implemented and API-tested; desktop and mobile browser-tested | `apps/server/migrations/0006_communities.sql`, `apps/server/src/community.ts`, `apps/server/tests/community.integration.test.mjs`, `apps/web/src/components/community/`, `apps/web/tests/e2e/foundation.spec.ts` |
 | Campus feed and community discussions | Implemented locally; API and browser tests | `apps/server/src/posts.ts`, `apps/server/tests/posts.integration.test.mjs`, `apps/web/src/components/feed/FeedPage.tsx` |
 | Post attachments | Local Compose storage and authenticated downloads implemented; production storage deferred | `apps/server/src/media.ts`, `apps/server/src/services/mediaStorage.ts`, `docs/media.md` |
-| Friends, messaging, confessions, College Corner, Tech Hub, notifications | Pending Phase 2 modules; current pages may show samples | No persistent routes or migrations yet |
+| Friends, requests, blocks, reports | Implemented locally; API and desktop/mobile browser-tested | `apps/server/src/socialGraph.ts`, `apps/server/tests/socialGraph.integration.test.mjs`, `apps/web/src/components/friends/` |
+| Messaging, confessions, College Corner, Tech Hub, notifications | Pending Phase 2 modules; current pages may show samples | No persistent routes or migrations yet |
 | Tournaments and result persistence | Not implemented | `/api/session/result` returns 501 |
 
-Signup, email verification, profile editing, student search, communities, campus posts, comments, votes, and local PDF attachments are covered by desktop and mobile Playwright tests against local Docker Compose and Mailpit. Live production email delivery remains unverified.
+Signup, email verification, profile editing, student search, communities, campus posts, comments, local PDF attachments, friend requests, friends-only profiles, and blocking are covered by desktop and mobile Playwright tests against local Docker Compose and Mailpit. Live production email delivery remains unverified.
