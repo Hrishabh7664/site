@@ -57,8 +57,8 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await expect(page.getByRole('link', { name: /BrowserProbe/ }).last()).toBeVisible();
   await page.goto('/communities');
   await expect(page.getByRole('heading', { name: 'Find your communities' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Campus' })).toBeVisible();
-  await page.getByRole('link', { name: 'Campus', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Campus', exact: true })).toBeVisible();
+  await page.getByRole('main').getByRole('link', { name: 'Campus', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Community discussion' })).toBeVisible();
   const communityText = `Browser community discussion ${Date.now()}`;
   await page.getByLabel('Share something with your campus').fill(communityText);
@@ -66,6 +66,9 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await expect(page.getByRole('article').filter({ hasText: communityText })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   expect(overflow).toBeFalsy();
+  await page.goto('/leaderboards');
+  await expect(page.getByText('No verified rankings are available yet.')).toBeVisible();
+  await expect(page.getByText('Riya Shah')).toHaveCount(0);
   if (page.viewportSize()!.width <= 650) await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out' }).last().click();
   await page.getByLabel('College email').fill(email);

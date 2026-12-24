@@ -53,3 +53,5 @@ Tournament isolation from the implemented social modules is **provisional** beca
 **verified:** `apps/server/migrations/0000_baseline.sql` bootstraps `users`; later migrations and `apps/server/src/db/migrate.ts` add account, profile, and community data. `apps/server/src/auth.ts` owns account and session access. `apps/server/src/services/roomService.ts` owns room lifecycle operations and stores room, membership, presence, and matchmaking state in Redis. PostgreSQL access is created in `apps/server/src/db/clients.ts`.
 
 Media authorization is enforced by `apps/server/src/media.ts` before provider access. `apps/server/src/services/mediaStorage.ts` supplies local and Google Cloud Storage providers, while `mediaCleanup.ts` retries object deletion from durable PostgreSQL jobs. Provider selection is configured at startup; no media URL bypasses the authenticated API.
+
+The React shell loads social route components in separate chunks and catches render failures per route. The feed keeps a short query cache and cursor-based infinite loading. See [frontend integration](docs/frontend.md).
