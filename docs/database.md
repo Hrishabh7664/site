@@ -12,4 +12,6 @@ Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls
 
 `0011_confessions.sql` adds the confession subtype and category constraint. Confession posts reuse anonymous author mappings, votes, comments, reports, and identity review audits from `0007`.
 
+`0012_college_corner.sql` adds student concern type and status, plus official response records. It is additive and reuses the post interaction tables.
+
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.

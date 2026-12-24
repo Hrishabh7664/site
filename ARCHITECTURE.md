@@ -11,7 +11,7 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | Communities | verified (API and web community pages) | `apps/server/src/community.ts`, `apps/server/src/services/communityService.ts`, `apps/server/migrations/0006_communities.sql` |
 | Campus feed | verified locally (posts and comments) | `apps/server/src/posts.ts`, `apps/server/migrations/0007_social_posts.sql`, `apps/web/src/components/feed/FeedPage.tsx` |
 | Discussion forums | verified locally (community-scoped posts) | Community pages use the same feed routes, membership checks, and post records |
-| College Corner | provisional | Described in `README.md`; no related routes or tables found |
+| College Corner | verified locally | `apps/server/src/collegeCorner.ts`, `apps/server/migrations/0012_college_corner.sql`, `apps/web/src/components/corner/` |
 | Confessions | verified locally | `apps/server/src/confessions.ts`, `apps/server/migrations/0011_confessions.sql`, `apps/web/src/components/confessions/` |
 | Friendships | verified locally | `apps/server/src/socialGraph.ts`, `apps/server/migrations/0009_social_graph.sql`, `apps/web/src/components/friends/` |
 | Conversations | verified locally | `apps/server/src/messaging.ts`, `apps/server/migrations/0010_messaging.sql`, `apps/web/src/components/messages/` |

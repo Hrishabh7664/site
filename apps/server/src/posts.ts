@@ -80,6 +80,7 @@ export function postRoutes(app:FastifyInstance){
       LEFT JOIN community_memberships m ON m.community_id=p.community_id AND m.user_id=$1
       WHERE p.deleted_at IS NULL AND (p.community_id IS NULL OR c.visibility='public' OR m.id IS NOT NULL)
         AND NOT EXISTS(SELECT 1 FROM confessions cf WHERE cf.post_id=p.id)
+        AND NOT EXISTS(SELECT 1 FROM corner_items ci WHERE ci.post_id=p.id)
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$1 AND b.blocker_id=coalesce(p.author_id,apa.user_id)))
         AND ($2::text IS NULL OR c.slug=$2) AND ($3::text IS NULL OR to_tsvector('simple',p.body) @@ plainto_tsquery('simple',$3))
         AND (NOT $4::boolean OR EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=$1))

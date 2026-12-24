@@ -2,7 +2,7 @@
 
 ## Current phase and acceptance gate
 
-**Current phase:** Phase 2 social modules on `feat/phase2-social`, based on completed Phase 1 foundation. The campus feed and community discussion share posts and comments; friendships, blocking, messaging, and confessions are implemented. College Corner, discovery, Tech Hub, and notifications are pending. Existing password accounts have legacy access approval; production admission policy must review them. Results and leaderboards remain out of scope: `/api/session/result` returns 501.
+**Current phase:** Phase 2 social modules on `feat/phase2-social`, based on completed Phase 1 foundation. The campus feed and community discussion share posts and comments; friendships, blocking, messaging, confessions, and College Corner are implemented. Discovery, Tech Hub, and notifications are pending. Existing password accounts have legacy access approval; production admission policy must review them. Results and leaderboards remain out of scope: `/api/session/result` returns 501.
 
 ## Ordered work
 

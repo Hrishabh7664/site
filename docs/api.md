@@ -12,8 +12,10 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | Friends and blocks | `GET /friends`, `/friends/requests`, `/friends/status/:userId`, `/friends/mutual/:userId`, `POST /friends/requests`, `/friends/requests/:id/accept|reject|cancel`, `DELETE /friends/:userId`, `GET/POST /blocks`, `DELETE /blocks/:userId`, `POST /users/:userId/report` |
 | Messaging | `GET /conversations`, `POST /conversations/direct`, `POST /conversations/groups`, `GET /conversations/:id`, `GET/POST /conversations/:id/messages`, `POST /conversations/:id/read`, `GET /conversations/:id/presence`, `PATCH /conversations/:id/mute`, `POST /conversations/:id/members`, `DELETE/PATCH /conversations/:id/members/:userId`, `POST /messages/:id/report` |
 | Confessions | `GET/POST /confessions`, `GET /confessions/top`, `GET /confessions/:id`; post vote, comment, report, edit, delete and audited moderation routes also apply |
+| College Corner | `GET/POST /college-corner`, `GET/DELETE /college-corner/:id`, `PATCH /college-corner/:id/status`, `POST /college-corner/:id/responses`; post vote, comment and report routes also apply |
 
 Validation failures and authorization failures return an `error` object with `code` and `message`. Integration tests in `apps/server/tests` exercise request bodies, authorization, and response shapes. The Socket.IO arcade handshake uses the same access token as the website.
 
 See [messaging.md](messaging.md) for message kinds, membership rules, and Socket.IO events.
 See [confessions.md](confessions.md) for anonymous response and ranking rules.
+See [college-corner.md](college-corner.md) for representative permissions and official responses.
