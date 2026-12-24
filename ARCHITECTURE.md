@@ -14,6 +14,7 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | College Corner | verified locally | `apps/server/src/collegeCorner.ts`, `apps/server/migrations/0012_college_corner.sql`, `apps/web/src/components/corner/` |
 | Confessions | verified locally | `apps/server/src/confessions.ts`, `apps/server/migrations/0011_confessions.sql`, `apps/web/src/components/confessions/` |
 | Student discovery | verified locally | `apps/server/src/discovery.ts`, `apps/server/migrations/0013_discovery.sql`, `apps/web/src/components/discovery/` |
+| Tech Hub | verified locally | `apps/server/src/techHub.ts`, `apps/server/migrations/0014_tech_hub.sql`, `apps/web/src/components/tech/` |
 | Friendships | verified locally | `apps/server/src/socialGraph.ts`, `apps/server/migrations/0009_social_graph.sql`, `apps/web/src/components/friends/` |
 | Conversations | verified locally | `apps/server/src/messaging.ts`, `apps/server/migrations/0010_messaging.sql`, `apps/web/src/components/messages/` |
 | Leaderboards | provisional | Described in `README.md`; `/api/session/result` is explicitly not implemented |

@@ -15,7 +15,7 @@ const commentBody = z.object({body:z.string().trim().min(1).max(4000),parentId:u
 const editBody = z.object({body:z.string().trim().min(1).max(10000)}).strict();
 const reasonBody = z.object({reason:z.string().trim().min(3).max(500)}).strict();
 type Viewer = {id:string;role:string};
-type PostAccess = {id:string;author_id:string|null;anonymous:boolean;community_id:string|null;visibility:string|null;viewer_role:string|null;deleted_at:Date|null;kind:string;is_blocked:boolean};
+type PostAccess = {id:string;author_id:string|null;anonymous:boolean;community_id:string|null;community_slug:string|null;visibility:string|null;viewer_role:string|null;deleted_at:Date|null;kind:string;is_blocked:boolean};
 
 function error(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function viewer(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply):Promise<Viewer|null>{
@@ -23,7 +23,7 @@ async function viewer(app:FastifyInstance,request:FastifyRequest,reply:FastifyRe
   const found=await pool.query('SELECT role FROM users WHERE id=$1',[user.id]);return {id:user.id,role:found.rows[0].role};
 }
 async function access(postId:string,userId:string):Promise<PostAccess|null>{
-  const found=await pool.query(`SELECT p.id,p.author_id,p.anonymous,p.community_id,p.deleted_at,p.kind,c.visibility,m.role AS viewer_role,
+  const found=await pool.query(`SELECT p.id,p.author_id,p.anonymous,p.community_id,p.deleted_at,p.kind,c.slug AS community_slug,c.visibility,m.role AS viewer_role,
     EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(p.author_id,apa.user_id))) AS is_blocked
     FROM posts p LEFT JOIN communities c ON c.id=p.community_id
     LEFT JOIN anonymous_post_authors apa ON apa.post_id=p.id
@@ -33,7 +33,7 @@ async function access(postId:string,userId:string):Promise<PostAccess|null>{
 function canRead(post:PostAccess){return !post.deleted_at&&!post.is_blocked&&(!post.community_id||post.visibility==='public'||Boolean(post.viewer_role));}
 function canInteract(post:PostAccess){return !post.community_id||Boolean(post.viewer_role);}
 async function isOwner(post:PostAccess,userId:string){if(post.author_id===userId)return true;if(!post.anonymous)return false;const found=await pool.query('SELECT 1 FROM anonymous_post_authors WHERE post_id=$1 AND user_id=$2',[post.id,userId]);return Boolean(found.rowCount);}
-function isModerator(post:PostAccess,user:Viewer){return ['admin','super_admin'].includes(user.role)||['moderator','admin'].includes(post.viewer_role??'');}
+function isModerator(post:PostAccess,user:Viewer){return ['admin','super_admin'].includes(user.role)||['moderator','admin'].includes(post.viewer_role??'')||(post.community_slug==='tech-hub'&&user.role==='tech_club_admin');}
 function decodeCursor(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{return uuid.parse(Buffer.from(raw,'base64url').toString());}catch{return false;}}
 function encodeCursor(id:string){return Buffer.from(id).toString('base64url');}
 
@@ -81,6 +81,7 @@ export function postRoutes(app:FastifyInstance){
       WHERE p.deleted_at IS NULL AND (p.community_id IS NULL OR c.visibility='public' OR m.id IS NOT NULL)
         AND NOT EXISTS(SELECT 1 FROM confessions cf WHERE cf.post_id=p.id)
         AND NOT EXISTS(SELECT 1 FROM corner_items ci WHERE ci.post_id=p.id)
+        AND NOT EXISTS(SELECT 1 FROM tech_hub_items ti WHERE ti.post_id=p.id)
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$1 AND b.blocker_id=coalesce(p.author_id,apa.user_id)))
         AND ($2::text IS NULL OR c.slug=$2) AND ($3::text IS NULL OR to_tsvector('simple',p.body) @@ plainto_tsquery('simple',$3))
         AND (NOT $4::boolean OR EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=$1))

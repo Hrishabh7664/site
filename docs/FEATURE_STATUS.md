@@ -14,7 +14,8 @@
 | Anonymous confessions | Implemented locally with rankings, anonymous comments, top item on feed, reports and audited identity review | `apps/server/migrations/0011_confessions.sql`, `apps/server/src/confessions.ts`, `apps/server/tests/confessions.integration.test.mjs`, `apps/web/tests/e2e/confessions.spec.ts` |
 | College Corner | Implemented locally with concern types, support, comments, statuses, representative responses and browser tests | `apps/server/migrations/0012_college_corner.sql`, `apps/server/src/collegeCorner.ts`, `apps/server/tests/collegeCorner.integration.test.mjs`, `apps/web/tests/e2e/collegeCorner.spec.ts` |
 | Student discovery | Implemented locally with opt-in matching, explanations, group suggestions, privacy filters and browser tests | `apps/server/migrations/0013_discovery.sql`, `apps/server/src/discovery.ts`, `apps/server/tests/discovery.integration.test.mjs`, `apps/web/tests/e2e/discovery.spec.ts` |
-| Tech Hub, notifications | Pending Phase 2 modules; current pages may show samples | No persistent routes or migrations yet |
+| Campus Tech Hub | Implemented locally with projects, teams, resources, mentorship, events, announcements, membership and scoped admin tests | `apps/server/migrations/0014_tech_hub.sql`, `apps/server/src/techHub.ts`, `apps/server/tests/techHub.integration.test.mjs`, `apps/web/tests/e2e/techHub.spec.ts` |
+| Notifications | Pending Phase 2 module | No persistent routes or migrations yet |
 | Tournaments and result persistence | Not implemented | `/api/session/result` returns 501 |
 
 Signup, email verification, profile editing, student search, communities, campus posts, comments, local PDF attachments, friend requests, friends-only profiles, and blocking are covered by desktop and mobile Playwright tests against local Docker Compose and Mailpit. Live production email delivery remains unverified.

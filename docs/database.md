@@ -16,4 +16,6 @@ Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls
 
 `0013_discovery.sql` adds opt-in discovery preferences. It does not alter existing profile data or consent defaults.
 
+`0014_tech_hub.sql` seeds the technical community and adds structured Tech Hub post metadata. It grants Tech Hub administrator membership only to users already carrying the `tech_club_admin` role.
+
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.
