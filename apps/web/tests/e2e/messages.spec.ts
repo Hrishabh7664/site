@@ -39,7 +39,7 @@ test('friends exchange realtime private and group messages',async({page,request,
     await expect(page.locator('.messages-history').getByText(reply)).toBeVisible();
     await page.getByLabel('Attach a file').setInputFiles({name:'chat.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF')});
     await page.getByRole('button',{name:'Send',exact:true}).click();await expect(pageB.locator('.messages-history').getByRole('link',{name:'Download attachment'}).last()).toBeVisible();
-    await page.goto('http://localhost:8080/personal');await page.getByLabel('Group name').fill(`Study group ${Date.now()}`);await page.getByRole('checkbox').check();await page.getByRole('button',{name:'Create group'}).click();await expect(page).toHaveURL(/\/personal\//);
+    await page.goto('http://localhost:8080/personal');await page.getByLabel('Group name').fill(`Study group ${Date.now()}`);await page.getByRole('checkbox',{name:b.visibleName}).check();await page.getByRole('button',{name:'Create group'}).click();await expect(page).toHaveURL(/\/personal\//);
     const groupMessage=`Group hello ${Date.now()}`;await page.getByLabel('Write a message').fill(groupMessage);await page.getByRole('button',{name:'Send',exact:true}).click();await expect(page.locator('.messages-history').getByText(groupMessage)).toBeVisible();
   }finally{await contextB.close();}
 });

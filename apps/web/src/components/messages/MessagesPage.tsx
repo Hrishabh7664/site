@@ -7,6 +7,8 @@ import { deleteStagedFile, loadPostFile, uploadPostFile } from '../../services/p
 import { profileApi } from '../../services/profileApi';
 import { useLobbyStore } from '../../services/lobbyStore';
 
+function mergeMessages(current:Message[],incoming:Message[]){const merged=new Map([...current,...incoming].map(item=>[item.id,item]));return [...merged.values()].sort((a,b)=>a.createdAt.localeCompare(b.createdAt));}
+
 function MessageAttachment({id,kind}:{id:string;kind:'image'|'attachment'}){
   const [url,setUrl]=useState(''),[error,setError]=useState('');
   useEffect(()=>{let active=true;let objectUrl='';loadPostFile(id).then(result=>{objectUrl=result;if(active)setUrl(result);else URL.revokeObjectURL(result);}).catch(cause=>{if(active)setError((cause as Error).message);});return()=>{active=false;if(objectUrl)URL.revokeObjectURL(objectUrl);};},[id]);
@@ -29,11 +31,12 @@ export default function MessagesPage(){
     const onPresence=({conversationId,userId,online:active}:{conversationId:string;userId:string;online:boolean})=>{if(conversationId===selectedRef.current)setOnline(old=>active?[...new Set([...old,userId])]:old.filter(id=>id!==userId));};
     const onRead=({conversationId,userId,readAt}:{conversationId:string;userId:string;readAt:string})=>{if(conversationId===selectedRef.current)setMessages(old=>old.map(message=>new Date(message.createdAt)<=new Date(readAt)&&message.senderId!==userId?{...message,readBy:[...message.readBy.filter(receipt=>receipt.userId!==userId),{userId,readAt}]}:message));};
     const onRemoved=({conversationId}:{conversationId:string})=>{if(conversationId===selectedRef.current)navigate('/personal');void refresh();};
-    socket.on('message:new',onMessage);socket.on('message:typing',onTyping);socket.on('message:presence',onPresence);socket.on('message:read',onRead);socket.on('conversation:removed',onRemoved);
-    return()=>{socket.off('message:new',onMessage);socket.off('message:typing',onTyping);socket.off('message:presence',onPresence);socket.off('message:read',onRead);socket.off('conversation:removed',onRemoved);if(typingTimer.current)clearTimeout(typingTimer.current);};
+    const onConnect=()=>{const id=selectedRef.current;if(!id)return;void messageApi.messages(id).then(page=>{if(selectedRef.current===id)setMessages(old=>mergeMessages(old,page.items));}).catch(()=>{});};
+    socket.on('connect',onConnect);socket.on('message:new',onMessage);socket.on('message:typing',onTyping);socket.on('message:presence',onPresence);socket.on('message:read',onRead);socket.on('conversation:removed',onRemoved);
+    return()=>{socket.off('connect',onConnect);socket.off('message:new',onMessage);socket.off('message:typing',onTyping);socket.off('message:presence',onPresence);socket.off('message:read',onRead);socket.off('conversation:removed',onRemoved);if(typingTimer.current)clearTimeout(typingTimer.current);};
   },[]);
-  useEffect(()=>{if(!selected){setDetail(null);setMessages([]);return;}let active=true;setLoadingMessages(true);setError('');setTyping([]);
-    Promise.all([messageApi.detail(selected),messageApi.messages(selected),messageApi.presence(selected)]).then(([conversation,page,presence])=>{if(!active)return;setDetail(conversation);setMessages([...page.items].reverse());setCursor(page.nextCursor);setOnline(presence.onlineUserIds);setConversations(old=>old.map(item=>item.id===selected?{...item,unreadCount:0}:item));void messageApi.read(selected).catch(()=>{});}).catch(cause=>{if(active){setError((cause as Error).message);setDetail(null);}}).finally(()=>{if(active)setLoadingMessages(false);});
+  useEffect(()=>{if(!selected){setDetail(null);setMessages([]);return;}let active=true;setLoadingMessages(true);setMessages([]);setError('');setTyping([]);
+    Promise.all([messageApi.detail(selected),messageApi.messages(selected),messageApi.presence(selected)]).then(([conversation,page,presence])=>{if(!active)return;setDetail(conversation);setMessages(old=>mergeMessages(old,page.items));setCursor(page.nextCursor);setOnline(presence.onlineUserIds);setConversations(old=>old.map(item=>item.id===selected?{...item,unreadCount:0}:item));void messageApi.read(selected).catch(()=>{});}).catch(cause=>{if(active){setError((cause as Error).message);setDetail(null);}}).finally(()=>{if(active)setLoadingMessages(false);});
     const socket=connectSocket();socket.emit('conversation:subscribe',{conversationId:selected},(result:{ok:boolean})=>{if(active&&!result.ok)setError('Conversation unavailable.');});
     return()=>{active=false;socket.emit('conversation:unsubscribe',{conversationId:selected});};
   },[selected]);

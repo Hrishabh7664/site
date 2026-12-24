@@ -2,9 +2,11 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 
 const domain=process.env.TEST_COLLEGE_DOMAIN;
 if(!domain)throw Error('TEST_COLLEGE_DOMAIN is required');
-const password='Browser-Friends-2026!';
+const reusable=Boolean(process.env.TEST_FRIEND_EMAIL_A&&process.env.TEST_FRIEND_EMAIL_B);
+const password=reusable?(process.env.TEST_FRIEND_PASSWORD??'Browser-Friends-2026!'):'Browser-Friends-2026!';
 
 async function register(request:APIRequestContext,label:string){
+  if(reusable){const mobile=test.info().project.name.includes('mobile');const email=(mobile?process.env[`TEST_FRIEND_EMAIL_${label}_MOBILE`]:undefined)??process.env[`TEST_FRIEND_EMAIL_${label}`]!;const response=await request.post('http://localhost:8080/api/auth/login',{data:{email,password}});expect(response.status()).toBe(200);const result=await response.json();return {email,visibleName:result.user.visibleName as string,id:result.user.id as string};}
   const email=`test.friend${Date.now()}${label.toLowerCase()}_it_2025@${domain}`;
   const visibleName=`Friend${label}${Date.now().toString().slice(-5)}`;
   const created=await request.post('http://localhost:8080/api/auth/register',{data:{email,password,name:`Friend ${label}`,visibleName}});
