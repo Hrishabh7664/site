@@ -13,6 +13,7 @@
 | Direct and group messaging | Implemented locally with persistent history, attachments, presence, read state, reports, and browser tests | `apps/server/migrations/0010_messaging.sql`, `apps/server/src/messaging.ts`, `apps/server/tests/messaging.integration.test.mjs`, `apps/web/tests/e2e/messages.spec.ts` |
 | Anonymous confessions | Implemented locally with rankings, anonymous comments, top item on feed, reports and audited identity review | `apps/server/migrations/0011_confessions.sql`, `apps/server/src/confessions.ts`, `apps/server/tests/confessions.integration.test.mjs`, `apps/web/tests/e2e/confessions.spec.ts` |
 | College Corner | Implemented locally with concern types, support, comments, statuses, representative responses and browser tests | `apps/server/migrations/0012_college_corner.sql`, `apps/server/src/collegeCorner.ts`, `apps/server/tests/collegeCorner.integration.test.mjs`, `apps/web/tests/e2e/collegeCorner.spec.ts` |
+| Student discovery | Implemented locally with opt-in matching, explanations, group suggestions, privacy filters and browser tests | `apps/server/migrations/0013_discovery.sql`, `apps/server/src/discovery.ts`, `apps/server/tests/discovery.integration.test.mjs`, `apps/web/tests/e2e/discovery.spec.ts` |
 | Tech Hub, notifications | Pending Phase 2 modules; current pages may show samples | No persistent routes or migrations yet |
 | Tournaments and result persistence | Not implemented | `/api/session/result` returns 501 |
 

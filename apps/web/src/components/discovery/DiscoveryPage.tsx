@@ -1,0 +1,27 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from '../../lib/router';
+import { discoveryApi, type DiscoverySettings, type GroupRecommendation, type Recommendation } from '../../services/discoveryApi';
+import { friendApi } from '../../services/friendApi';
+
+const fields:[keyof DiscoverySettings,string][]=[['hobbies','Hobbies'],['games','Games'],['technicalInterests','Technical interests'],['careerGoals','Career goals'],['personalityPreferences','Personality preferences']];
+function csv(items:string[]){return items.join(', ');}
+function parse(value:string){return [...new Map(value.split(',').map(item=>item.trim()).filter(Boolean).map(item=>[item.toLowerCase(),item])).values()].slice(0,20);}
+export default function DiscoveryPage(){
+  const [settings,setSettings]=useState<DiscoverySettings|null>(null),[draft,setDraft]=useState<Record<string,string>>({}),[optIn,setOptIn]=useState(false),[mode,setMode]=useState<'daily'|'all'>('daily'),[recommendations,setRecommendations]=useState<Recommendation[]>([]),[groups,setGroups]=useState<GroupRecommendation[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  async function load(){setLoading(true);try{const own=await discoveryApi.me();setSettings(own);setOptIn(own.optIn);setDraft(Object.fromEntries(fields.map(([key])=>[key,csv(own[key] as string[])])));if(own.optIn){const [people,circles]=await Promise.all([discoveryApi.recommendations(mode),discoveryApi.groups()]);setRecommendations(people.items);setGroups(circles.items);}else{setRecommendations([]);setGroups([]);}}catch(cause){setError((cause as Error).message);}finally{setLoading(false);}}
+  useEffect(()=>{void load();},[]);
+  async function save(event:FormEvent){event.preventDefault();setSaving(true);setError('');setNotice('');try{const updated=await discoveryApi.update({optIn,hobbies:parse(draft.hobbies??''),games:parse(draft.games??''),technicalInterests:parse(draft.technicalInterests??''),careerGoals:parse(draft.careerGoals??''),personalityPreferences:parse(draft.personalityPreferences??'')});setSettings(updated);setNotice(updated.optIn?'Discovery preferences saved.':'Discovery is off.');if(updated.optIn){const [people,circles]=await Promise.all([discoveryApi.recommendations(mode),discoveryApi.groups()]);setRecommendations(people.items);setGroups(circles.items);}else{setRecommendations([]);setGroups([]);}}catch(cause){setError((cause as Error).message);}finally{setSaving(false);}}
+  async function changeMode(next:'daily'|'all'){setMode(next);if(!settings?.optIn)return;try{setRecommendations((await discoveryApi.recommendations(next)).items);}catch(cause){setError((cause as Error).message);}}
+  async function friend(id:string){try{await friendApi.send(id);setRecommendations(old=>old.filter(item=>item.id!==id));setNotice('Friend request sent.');}catch(cause){setError((cause as Error).message);}}
+  if(loading)return <section className="page-wrap"><h1>Loading discovery...</h1></section>;
+  return <section className="page-wrap discovery-page"><div className="page-heading"><div><div className="eyebrow">FIND YOUR PEOPLE</div><h1>Student discovery</h1><p>Choose what to share and find students with interests in common.</p></div></div>
+    <form className="discovery-settings" onSubmit={save}><h2>Your discovery settings</h2><p>Profile interests and skills also count. <Link to="/profile/me">Edit profile</Link></p>{settings?.privacyProfile!=='college'&&<p role="status">Set your profile to College visible before opting in.</p>}
+      <label className="profile-check"><input type="checkbox" checked={optIn} onChange={event=>setOptIn(event.target.checked)} disabled={settings?.privacyProfile!=='college'}/> Include me in student discovery</label>
+      {fields.map(([key,label])=><label key={key}>{label} (comma separated)<input value={draft[key]??''} onChange={event=>setDraft(old=>({...old,[key]:event.target.value}))} maxLength={800}/></label>)}<button disabled={saving}>{saving?'Saving...':'Save discovery settings'}</button></form>
+    {error&&<p role="alert" className="social-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
+    {settings?.optIn&&<><div className="feed-tabs"><button className={mode==='daily'?'selected':''} onClick={()=>void changeMode('daily')}>Daily matches</button><button className={mode==='all'?'selected':''} onClick={()=>void changeMode('all')}>All matches</button></div>
+      {!recommendations.length&&<p>No shared-interest matches yet. Add interests or skills to your profile.</p>}
+      <div className="discovery-grid">{recommendations.map(person=><article className="discovery-card" key={person.id}><Link to={`/profile/${person.id}`}><strong>{person.visibleName??'Student'}</strong></Link><small>{person.branch?.toUpperCase()??'Campus student'}</small><p>{person.explanation}</p><p>{person.conversationStarter}</p><div className="discovery-tags">{Object.entries(person.shared).flatMap(([key,values])=>values.map(value=><span key={`${key}:${value}`}>{value}</span>))}</div><button onClick={()=>void friend(person.id)}>Add friend</button></article>)}</div>
+      <h2>Groups for your interests</h2>{!groups.length&&<p>No matching public groups yet.</p>}<div className="discovery-grid">{groups.map(group=><article className="discovery-card" key={group.slug}><Link to={`/communities/${group.slug}`}><strong>{group.name}</strong></Link><p>{group.description}</p><small>Shared: {group.sharedTags.join(', ')}</small></article>)}</div></>}
+  </section>;
+}

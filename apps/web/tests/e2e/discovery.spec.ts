@@ -1,0 +1,31 @@
+import { test, expect } from '@playwright/test';
+
+test('opt-in discovery explains a match and sends a friend request',async({page,request})=>{
+  const mobile=test.info().project.name.includes('mobile');
+  const emailA=mobile?process.env.TEST_DISCOVERY_EMAIL_A_MOBILE:process.env.TEST_DISCOVERY_EMAIL_A;
+  const emailB=mobile?process.env.TEST_DISCOVERY_EMAIL_B_MOBILE:process.env.TEST_DISCOVERY_EMAIL_B;
+  const password=process.env.TEST_DISCOVERY_PASSWORD;
+  if(!emailA||!emailB||!password)throw Error('Discovery browser fixtures missing');
+  const loginA=await request.post('http://localhost:8080/api/auth/login',{data:{email:emailA,password}});
+  const loginB=await request.post('http://localhost:8080/api/auth/login',{data:{email:emailB,password}});
+  expect(loginA.status()).toBe(200);expect(loginB.status()).toBe(200);
+  const a=await loginA.json(),b=await loginB.json();
+  const headersA={Authorization:`Bearer ${a.token}`},headersB={Authorization:`Bearer ${b.token}`};
+  for(const headers of [headersA,headersB])expect((await request.patch('http://localhost:8080/api/profile/me',{headers,data:{privacyProfile:'college',interests:['Robotics']}})).status()).toBe(200);
+  const prefs={optIn:true,hobbies:['Hiking'],games:[],technicalInterests:['Robotics'],careerGoals:[],personalityPreferences:[]};
+  expect((await request.put('http://localhost:8080/api/discovery/me',{headers:headersB,data:prefs})).status()).toBe(200);
+  await page.addInitScript(value=>localStorage.setItem('campus_session_token',value),a.token);
+  await page.goto('http://localhost:8080/discovery');
+  await page.getByLabel('Include me in student discovery').check();
+  await page.getByLabel('Hobbies (comma separated)').fill('Hiking');
+  await page.getByLabel('Technical interests (comma separated)').fill('Robotics');
+  await page.getByRole('button',{name:'Save discovery settings'}).click();
+  const card=page.locator('.discovery-card').filter({hasText:b.user.visibleName});
+  await expect(card).toBeVisible();await expect(card).toContainText('Robotics');await expect(card).toContainText('Shared interest');
+  await card.getByRole('button',{name:'Add friend'}).click();await expect(page.getByRole('status')).toContainText('Friend request sent');
+  const requests=await request.get('http://localhost:8080/api/friends/requests',{headers:headersA});const outgoing=(await requests.json()).outgoing as {id:string;receiverId:string}[];
+  const sent=outgoing.find(item=>item.receiverId===b.user.id);expect(sent).toBeTruthy();
+  await request.post(`http://localhost:8080/api/friends/requests/${sent!.id}/cancel`,{headers:headersA,data:{}});
+  await request.put('http://localhost:8080/api/discovery/me',{headers:headersA,data:{...prefs,optIn:false}});
+  await request.put('http://localhost:8080/api/discovery/me',{headers:headersB,data:{...prefs,optIn:false}});
+});

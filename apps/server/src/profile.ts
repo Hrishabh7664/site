@@ -77,7 +77,11 @@ export function profileRoutes(app: FastifyInstance) {
     const entries = Object.entries(parsed.data) as Array<[keyof typeof columns, unknown]>;
     if (!entries.length) return (await pool.query(ownSelect, [account.id])).rows[0];
     const setters = entries.map(([key], index) => `${columns[key]}=$${index + 2}`).join(',');
-    await pool.query(`UPDATE users SET ${setters} WHERE id=$1`, [account.id, ...entries.map(([, value]) => value)]);
+    const client=await pool.connect();try{await client.query('BEGIN');
+      await client.query(`UPDATE users SET ${setters} WHERE id=$1`, [account.id, ...entries.map(([, value]) => value)]);
+      if(parsed.data.privacyProfile&&parsed.data.privacyProfile!=='college')await client.query('UPDATE discovery_preferences SET opt_in=false,updated_at=now() WHERE user_id=$1',[account.id]);
+      await client.query('COMMIT');
+    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
     return (await pool.query(ownSelect, [account.id])).rows[0];
   });
 }

@@ -1,0 +1,9 @@
+# Student discovery
+
+Migration `0013_discovery.sql` stores each student's opt-in flag and self-provided hobbies, games, technical interests, career goals, and personality preferences. Existing profile interests and skills also contribute to matching. No candidate is included by default.
+
+`GET /api/discovery/me` returns the current student's settings and profile privacy. `PUT /api/discovery/me` replaces the preference lists and opt-in flag. Lists have at most 20 tags of 1–40 characters each, with case-insensitive duplicates rejected. Opt-in requires a college-visible profile; changing profile privacy to friends-only or private turns discovery off in the same transaction.
+
+`GET /api/discovery/recommendations?mode=daily|all` requires opt-in. It considers only opted-in, college-visible, verified or approved students. It excludes the viewer, blocked pairs, friends, and pending friend requests. The score sums shared self-provided tags with documented weights: interests and skills 3 each, hobbies and career goals 2 each, games and personality preferences 1 each, technical interests 3 each. Candidates without a shared tag are omitted. Daily ties rotate deterministically by date and account IDs; the same data yields the same daily order. Responses include public visible name, avatar, branch, shared tags, score, and a conversation starter based on a shared tag. They contain no real name, email, authentication data, or inferred traits.
+
+`GET /api/discovery/groups` suggests public interest and technical communities whose name or description matches the student's tags. It returns only group metadata and joined state. Friend requests use the existing friends API; private messaging still requires a friendship. The discovery page provides opt-in settings, daily and all matches, shared-interest explanations, group links, and a friend request action.
