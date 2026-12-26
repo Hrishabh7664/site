@@ -19,11 +19,12 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | Conversations | verified locally | `apps/server/src/messaging.ts`, `apps/server/migrations/0010_messaging.sql`, `apps/web/src/components/messages/` |
 | Leaderboards | provisional | Described in `README.md`; `/api/session/result` is explicitly not implemented |
 | Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |
+| Dedicated game server | verified locally for Slither transport and simulation; result persistence pending | `apps/game-server/src/`, `apps/game-server/tests/` |
 | Tournaments | provisional | Described in `README.md`; no tournament route, table, or module found |
 
 ## Runtime and dependency direction
 
-**verified:** The API composition root in `apps/server/src/index.ts` constructs Fastify and Socket.IO, registers routes and handlers, and uses `db/clients.ts` plus `services/roomService.ts`. The room service uses Redis directly. The web client keeps HTTP, Socket.IO, and lobby state in `apps/web/src/services/`; React pages and components consume those services. Slither has its own game model and a peer session.
+**verified:** The API composition root in `apps/server/src/index.ts` constructs Fastify and Socket.IO, registers routes and handlers, and uses `db/clients.ts` plus `services/roomService.ts`. The room service uses Redis directly. The web client keeps HTTP, Socket.IO, and lobby state in `apps/web/src/services/`; React pages and components consume those services. The separate game server runs Slither simulation and Socket.IO game traffic; the Slither browser renders server snapshots.
 
 There is no implemented Types → Config → Repo → Service → Runtime → UI stack or explicit provider seam. Database access is direct from the service and API composition root. The proposed provider seam and deeper layer boundaries are **provisional**. The enforced boundary check currently prevents direct source imports between the three app packages; it does not claim to validate an internal layer stack.
 
@@ -33,18 +34,18 @@ There is no implemented Types → Config → Repo → Service → Runtime → UI
 
 | Direction | Events |
 | --- | --- |
-| Client → server | `room:subscribe` `{code}`, `room:unsubscribe` `{code}`, `rtc:signal` `{code,targetUserId,signal}` |
-| Server → client | `presence:update`, `room:created`, `room:removed`, `room:state`, `room:closed`, `match:starting`, `rtc:signal` |
+| Client → server | `room:subscribe` `{code}`, `room:unsubscribe` `{code}` |
+| Server → client | `presence:update`, `room:created`, `room:removed`, `room:state`, `room:closed`, `match:starting` |
 
 Messaging adds client events `conversation:subscribe`, `conversation:unsubscribe`, `message:send`, and `message:typing`, plus server events `message:new`, `message:typing`, and `message:presence`. See [messaging contract](docs/messaging.md).
 
 Notifications use the same authenticated connection and per-user room. The server sends `notification:new` and `notification:count`; HTTP history remains authoritative. See [notification contract](docs/notifications.md).
 
-The lobby coordinates rooms and relays WebRTC signaling; it does not simulate game state. The Slither host runs the game model in its browser and peers exchange game state through the peer session. This is **verified** in `apps/games/slither/src/GameCanvas.tsx` and `apps/games/slither/src/net/peerSession.ts`.
+The lobby coordinates rooms, readiness and handoff. Room admission checks the student session through an internal main-backend endpoint. The dedicated game server runs authoritative Slither simulation. The client sends sequenced inputs and renders bounded snapshots. See [game networking contract](docs/game-networking.md).
 
 ## Result trust and tournament isolation
 
-**verified:** `/api/session/result` responds with HTTP 501 and `NOT_IMPLEMENTED`. Room start requires the host and returns a `host_authoritative` handoff. The server does not validate match results or persist leaderboards in this checkout. README claims about validated results are **stale** for this revision.
+**verified:** `/api/session/result` still responds with HTTP 501 and `NOT_IMPLEMENTED`. Room start requires the host and returns a `server_authoritative` handoff. The game server computes results, but persistence and leaderboards are pending. README claims about validated persistent results are **stale** for this revision.
 
 Tournament isolation from the implemented social modules is **provisional** because there is no tournament module. Do not infer winner-advance, admin gates, or a tournament trust model from README plans.
 

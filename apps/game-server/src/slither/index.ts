@@ -1,0 +1,29 @@
+import type { Handoff, Input, Simulation } from "../contracts.js";
+import { createGame, stepGame, type GameState, type PlayerInput } from "./model.js";
+
+export class SlitherSimulation implements Simulation {
+  readonly gameId="slither";
+  readonly tickRate=30;
+  readonly snapshotRate=15;
+  private state:GameState;
+  private readonly inputs:Record<string,PlayerInput>={};
+  private readonly visibleFood=new Map<string,Map<string,string>>();
+  constructor(private readonly handoff:Handoff){this.state=createGame(handoff.players);}
+  addPlayer(id:string){this.visibleFood.delete(id);}
+  removePlayer(id:string){delete this.inputs[id];}
+  input(id:string,input:Input){if(!this.handoff.players.some(p=>p.id===id))return;this.inputs[id]={angle:input.angle??this.inputs[id]?.angle??0,boost:input.boost===true};}
+  tick(dt:number){this.state=stepGame(this.state,this.inputs,dt);}
+  snapshot(id:string){const me=this.state.snakes.find(s=>s.id===id);const head=me?.body[0];
+    const nearby=(x:number,y:number)=>!head||Math.abs(x-head.x)<1200&&Math.abs(y-head.y)<900;
+    const snakes=this.state.snakes.filter(s=>s.id===id||nearby(s.body[0]?.x??0,s.body[0]?.y??0));
+    const food=this.state.food.filter(f=>nearby(f.x,f.y));
+    const previous=this.visibleFood.get(id),current=new Map(food.map(f=>[f.id,`${f.x}:${f.y}:${f.value}`]));this.visibleFood.set(id,current);
+    const fullFood=!previous;
+    const changedFood=fullFood?food:food.filter(f=>previous.get(f.id)!==current.get(f.id));
+    const removedFoodIds=previous?[...previous.keys()].filter(key=>!current.has(key)):[];
+    const ranked=[...this.state.snakes].sort((a,b)=>b.score-a.score);
+    return {tick:this.state.tick,snakes,food:changedFood,fullFood,removedFoodIds,winnerId:this.state.winnerId,totalAlive:this.state.snakes.filter(s=>s.alive).length,rank:ranked.findIndex(s=>s.id===id)+1,leaderboard:ranked.slice(0,5).map(({id,displayName,color,score})=>({id,displayName,color,score}))};
+  }
+  finished(){return this.state.winnerId!==null;}
+  result(){const ranked=[...this.state.snakes].sort((a,b)=>b.score-a.score);return ranked.map((snake,index)=>({userId:snake.id,score:snake.score,rank:index+1,winner:index===0}));}
+}

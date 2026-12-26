@@ -4,6 +4,7 @@ import { Redis } from "ioredis";
 import { Server } from "socket.io";
 import { RoomRuntime, type Factory } from "./runtime.js";
 import type { Handoff } from "./contracts.js";
+import { SlitherSimulation } from "./slither/index.js";
 
 const id=process.env.GAME_SERVER_ID??randomUUID();
 const port=Number(process.env.PORT??3100);
@@ -30,13 +31,15 @@ io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token,session
 // Simulation registration is explicit. Unsupported games cannot start a room.
 const factories=new Map<string,Factory>();
 export function registerGame(gameId:string,factory:Factory){factories.set(gameId,factory);}
+registerGame("slither",handoff=>new SlitherSimulation(handoff));
 io.on("connection",async socket=>{const {userId,handoff}=socket.data.admission as Admission;let room=rooms.get(handoff.sessionId);
   if(!room){const factory=factories.get(handoff.gameId);if(!factory){socket.disconnect(true);return;}
     if(rooms.size>=capacity){socket.disconnect(true);return;}
     room=new RoomRuntime(handoff,factory,(uid,event,data)=>io.to(`game:${handoff.sessionId}:${uid}`).emit(event,data),async finished=>{
       const players=finished.simulation.result();const result={sessionId:handoff.sessionId,gameId:handoff.gameId,roomCode:handoff.roomCode,startedAt:finished.startedAt,endedAt:new Date().toISOString(),status:"completed",players};
       try{await fetch(`${backend}/api/internal/game/result`,{method:"POST",headers:{"content-type":"application/json","x-game-internal-secret":secret},body:JSON.stringify(result),signal:AbortSignal.timeout(5000)});}catch{/* Retry delivery is added with the results milestone. */}
-      io.to(`game:${handoff.sessionId}`).emit("game:ended",result);rooms.delete(handoff.sessionId);await redis.del(`game:session:${handoff.sessionId}:owner`);
+      io.to(`game:${handoff.sessionId}`).emit("game:ended",result);rooms.delete(handoff.sessionId);await redis.multi().del(`game:session:${handoff.sessionId}:owner`,`game:handoff:${handoff.sessionId}`,`room:${handoff.roomCode}`,`room:${handoff.roomCode}:members`).zrem(`gameserver:instance:${id}:rooms`,handoff.sessionId).exec();
+      for(const player of handoff.players)await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",1,`userRoom:${player.id}`,handoff.roomCode);
     });rooms.set(handoff.sessionId,room);room.start();}
   socket.join(`game:${handoff.sessionId}`);socket.join(`game:${handoff.sessionId}:${userId}`);room.join(userId,socket.id);
   socket.on("game:input",(value:unknown)=>room?.input(userId,value));

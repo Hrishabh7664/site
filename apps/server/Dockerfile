@@ -12,5 +12,6 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
+COPY tests/roomConcurrency.test.mjs ./tests/roomConcurrency.test.mjs
 EXPOSE 3000
 CMD ["npm", "start"]

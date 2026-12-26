@@ -1,7 +1,7 @@
 [
-  { "id": "slither", "name": "SLITHER", "icon": "S", "status": "active", "type": "realtime", "maxPlayers": 8, "maps": ["Arena 1", "Arena 2"], "modes": ["ffa", "team"], "durationSeconds": 180 },
-  { "id": "paperio", "name": "PAPER.IO", "icon": "P", "status": "active", "type": "realtime", "maxPlayers": 8, "maps": ["Campus"], "modes": ["ffa"], "durationSeconds": 240 },
-  { "id": "tankwars", "name": "TANK WARS", "icon": "T", "status": "active", "type": "realtime", "maxPlayers": 8, "maps": ["Dust", "Bunker"], "modes": ["ffa", "team"], "durationSeconds": 300 },
-  { "id": "chess", "name": "CHESS", "icon": "C", "status": "active", "type": "turn_based", "maxPlayers": 2, "maps": [], "modes": ["blitz", "rapid"], "durationSeconds": 300 },
+  { "id": "slither", "name": "SLITHER", "icon": "S", "status": "active", "type": "realtime", "maxPlayers": 40, "maps": ["Arena 1", "Arena 2"], "modes": ["ffa"], "durationSeconds": 180 },
+  { "id": "paperio", "name": "PAPER.IO", "icon": "P", "status": "coming_soon", "type": "realtime", "maxPlayers": 40, "maps": ["Campus"], "modes": ["ffa"], "durationSeconds": 240 },
+  { "id": "tankwars", "name": "TANK WARS", "icon": "T", "status": "coming_soon", "type": "realtime", "maxPlayers": 8, "maps": ["Dust", "Bunker"], "modes": ["ffa", "team"], "durationSeconds": 300 },
+  { "id": "chess", "name": "CHESS", "icon": "C", "status": "coming_soon", "type": "turn_based", "maxPlayers": 2, "maps": [], "modes": ["blitz", "rapid"], "durationSeconds": 300 },
   { "id": "minimilitia", "name": "MINI MILITIA", "icon": "M", "status": "coming_soon", "type": "realtime", "maxPlayers": 8, "maps": [], "modes": [], "durationSeconds": 0 }
 ]

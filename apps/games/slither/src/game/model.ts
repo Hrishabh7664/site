@@ -1,10 +1,10 @@
 export type Player = { id:string; username:string; displayName:string; avatarUrl:string; flair:string|null; isHost:boolean; ready:boolean };
 export type Room = { id:string; code:string; gameId:string; visibility:"public"|"private"; hostId:string; map:string; mode:string; maxPlayers:number; status:"waiting"|"starting"; players:Player[]; createdAt:number };
-export type Handoff = { sessionId:string; gameId:string; roomCode:string; hostId:string; connection:{mode:"host_authoritative";signalingRoom:string}; players:Array<Omit<Player,"ready">>; config:{map:string;mode:string;maxPlayers:number;durationSeconds:number} };
+export type Handoff = { sessionId:string; gameId:string; roomCode:string; hostId:string; connection:{mode:"server_authoritative";serverId:string;socketPath:string}; players:Array<Omit<Player,"ready">>; config:{map:string;mode:string;maxPlayers:number;durationSeconds:number} };
 export type BodyPoint={x:number;y:number};
 export type Snake={id:string;username:string;displayName:string;color:string;body:BodyPoint[];angle:number;score:number;alive:boolean;boosting:boolean;energy:number};
 export type Food={id:string;x:number;y:number;color:string;value:number;phase:number};
-export type GameState={tick:number;snakes:Snake[];food:Food[];winnerId:string|null};
+export type GameState={tick:number;snakes:Snake[];food:Food[];winnerId:string|null;totalAlive?:number;rank?:number;leaderboard?:Array<Pick<Snake,"id"|"displayName"|"color"|"score">>};
 export type PlayerInput={angle:number;boost:boolean};
 export const WORLD={width:2600,height:1800};
 export const PALETTE=["#8bff57","#42d9ff","#ff59d0","#ffd166","#a78bfa","#ff795d","#7ef9cf","#b8ff3d"];
