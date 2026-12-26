@@ -46,6 +46,6 @@ export class PaperSimulation implements Simulation {
     const chunks=new Map<number,CellChange[]>();for(let i=0;i<CELLS;i++)if(full||this.version[i]!>(previous??-1)){const x=i%WIDTH,y=Math.floor(i/WIDTH),chunk=Math.floor(y/CHUNK)*Math.ceil(WIDTH/CHUNK)+Math.floor(x/CHUNK),list=chunks.get(chunk)??[];list.push([i,this.owner[i]!,this.trail[i]!]);chunks.set(chunk,list);}
     const ranked=[...this.players].sort((a,b)=>b.score-a.score);return {gameId:this.gameId,width:WIDTH,height:HEIGHT,full,chunks:[...chunks.entries()].map(([id,cells])=>({id,cells})),players:this.players.map(p=>({id:p.id,index:p.index,x:p.x,y:p.y,alive:p.alive,score:p.score})),leaderboard:ranked.slice(0,5).map(p=>({id:p.id,score:p.score})),rank:ranked.findIndex(p=>p.id===id)+1};
   }
-  result(){const ranked=[...this.players].sort((a,b)=>b.score-a.score);return ranked.map((p,index)=>({userId:p.id,score:p.score,rank:index+1,winner:index===0}));}
+  result(){const ranked=[...this.players].sort((a,b)=>b.score-a.score),best=ranked[0]?.score??0,tied=ranked.filter(player=>player.score===best).length;return ranked.map(player=>({userId:player.id,score:player.score,rank:1+ranked.filter(other=>other.score>player.score).length,winner:tied===1&&player.score===best}));}
   finished(){return false;}
 }

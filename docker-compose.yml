@@ -8,6 +8,8 @@ services:
         condition: service_healthy
       game-server:
         condition: service_healthy
+      game-server-2:
+        condition: service_healthy
     ports:
       - "8080:80"
     volumes:
@@ -58,6 +60,7 @@ services:
       MEDIA_STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:-local}
       GCS_BUCKET: ${GCS_BUCKET:-}
       GAME_INTERNAL_SECRET: ${GAME_INTERNAL_SECRET:-development-only-game-internal-secret-change-me}
+      GAME_PUBLIC_SERVER_IDS: ${GAME_PUBLIC_SERVER_IDS:-local-1,local-2}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -100,6 +103,31 @@ services:
       timeout: 5s
       retries: 8
     restart: unless-stopped
+    stop_grace_period: 40s
+
+  game-server-2:
+    build: ./apps/game-server
+    environment:
+      PORT: 3100
+      GAME_SERVER_ID: local-2
+      GAME_ROOM_CAPACITY: ${GAME_ROOM_CAPACITY:-20}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      BACKEND_INTERNAL_URL: http://server:3000
+      GAME_INTERNAL_SECRET: ${GAME_INTERNAL_SECRET:-development-only-game-internal-secret-change-me}
+    depends_on:
+      redis:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    expose:
+      - "3100"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+    restart: unless-stopped
+    stop_grace_period: 40s
 
   migrate:
     build: ./apps/server

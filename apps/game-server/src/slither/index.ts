@@ -25,5 +25,5 @@ export class SlitherSimulation implements Simulation {
     return {tick:this.state.tick,snakes,food:changedFood,fullFood,removedFoodIds,winnerId:this.state.winnerId,totalAlive:this.state.snakes.filter(s=>s.alive).length,rank:ranked.findIndex(s=>s.id===id)+1,leaderboard:ranked.slice(0,5).map(({id,displayName,color,score})=>({id,displayName,color,score}))};
   }
   finished(){return this.state.winnerId!==null;}
-  result(){const ranked=[...this.state.snakes].sort((a,b)=>b.score-a.score);return ranked.map((snake,index)=>({userId:snake.id,score:snake.score,rank:index+1,winner:index===0}));}
+  result(){const winnerId=this.state.winnerId,ranked=[...this.state.snakes].sort((a,b)=>winnerId?(a.id===winnerId?-1:b.id===winnerId?1:b.score-a.score):b.score-a.score),best=ranked[0]?.score??0,tied=ranked.filter(snake=>snake.score===best).length;return ranked.map((snake,index)=>({userId:snake.id,score:snake.score,rank:winnerId?index+1:1+ranked.filter(other=>other.score>snake.score).length,winner:winnerId?snake.id===winnerId:tied===1&&snake.score===best}));}
 }

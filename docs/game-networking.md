@@ -1,12 +1,12 @@
 # Arcade networking contract
 
-Current implementation status: Slither, Territory Trails, Campus Chess and Campus Tanks transport and simulations are implemented locally. Result persistence, multi-instance public routing, gameplay browser tests and measured 40-player capacity remain pending.
+Current implementation status: four game transports and simulations, transactional match results, two routed game instances and match history are implemented locally. Gameplay browser tests and measured 40-player capacity remain pending.
 
 ## Ownership and admission
 
-The lobby uses the existing student JWT and session records. `POST /api/rooms/:code/start` atomically reserves capacity on `gameserver:instance:local-1` in Redis and returns a `server_authoritative` handoff with `sessionId`, `roomCode`, roster and `/game/socket.io` path. Redis stores a single `game:session:<sessionId>:owner` and an expiring handoff. The game server calls `POST /api/internal/game/admit` with the student's bearer token and `x-game-internal-secret`. The main backend checks the active session and roster. The game server checks the owner again. Nginx denies external `/api/internal/` requests.
+The lobby uses the existing student JWT and session records. `POST /api/rooms/:code/start` atomically reserves capacity on a registered server in Redis and returns a `server_authoritative` handoff with `sessionId`, `roomCode`, roster and `/game/<owner>/socket.io` path. Redis stores a single `game:session:<sessionId>:owner` containing a server identity and unique process boot ID, plus an expiring handoff. The game server calls `POST /api/internal/game/admit` with the student's bearer token and `x-game-internal-secret`. The main backend checks the active session and roster. The game server checks the process owner again. Nginx denies external `/api/internal/` requests.
 
-The local gateway routes `/game/socket.io/` to one game server. Public routing to additional owners is not implemented yet. A crashed process loses its in-memory match; the lease expires and the client cannot resume that match.
+The local gateway routes `/game/local-1/socket.io/` and `/game/local-2/socket.io/` to two independent processes. The allocator prefers the least loaded available process and an atomic Redis script enforces capacity. Each process holds multiple rooms. A crashed process loses its in-memory matches; a new boot ID prevents a restart from adopting them. The main backend marks them interrupted after lease expiry. This is interruption detection, not state recovery.
 
 ## Events
 
@@ -22,4 +22,6 @@ Campus Tanks ticks at 30 Hz and sends 20 Hz snapshots. The server caps movement 
 
 ## Remaining gates
 
-Trusted transactional result persistence, connection routing to multiple owners, invitations, browser gameplay tests and load benchmarks are scheduled in [the Phase 3 plan](phase3-arcade.md). The game registry marks unfinished games Coming Soon.
+`POST /api/internal/game/result` accepts only the shared internal secret and the match's assigned server ID. The main backend validates the game, roster, ranking and timestamps, then updates match and participant rows in one PostgreSQL transaction. Duplicate identical results are idempotent; conflicting results are rejected. Clients cannot submit results through `/api/session/result`. Failed internal submissions stay in Redis for retry. `GET /api/matches` returns only the requesting student's match history. Friend and group invitations reuse the authenticated messaging service's `game_invite` messages, with a join link that uses the room code.
+
+Browser gameplay tests, restart regression and load benchmarks remain scheduled in [the Phase 3 plan](phase3-arcade.md). Mini Militia style gameplay remains Coming Soon. The gateway routes the two named local instances; adding public routes for further instances requires gateway configuration.

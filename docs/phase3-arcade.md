@@ -1,6 +1,6 @@
 # Phase 3 arcade implementation plan
 
-Status: implementation in progress. The dedicated server foundation was committed as `2c4901d`; authoritative Slither as `65ba926`; Territory Trails as `983ca31`; Campus Chess as `03150b7`. Campus Tanks has server owned movement, projectiles, damage and score. Browser gameplay verification and 40-client load testing remain open. Targets below require measured validation.
+Status: implementation in progress. The dedicated server foundation was committed as `2c4901d`; authoritative Slither as `65ba926`; Territory Trails as `983ca31`; Campus Chess as `03150b7`; Campus Tanks as `8973587`. Transactional results, invitations, history and two-instance routing are implemented but not yet committed as a milestone. Browser gameplay verification, restart regression and 40-client load testing remain open. Targets below require measured validation.
 
 1. Shared foundation: independent game server, signed identity handoff, atomic room allocation, owner leases, capacity and routing, Socket.IO game contract, tests and Compose health checks.
 2. Slither: migrate the existing renderer and gameplay to server simulation, input validation, 30 Hz ticks, bounded snapshots, score and end state.

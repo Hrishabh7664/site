@@ -2,7 +2,7 @@
 
 ## Current phase and acceptance gate
 
-**Current phase:** Phase 3 arcade on `feat/phase2-social`. Phase 2 social and unified authentication remain in place. The dedicated game server foundation and authoritative Slither migration are implemented locally; gameplay browser and load gates remain open. Paper.io style territory, Chess, Tanks, trusted result persistence and multi-instance routing are pending. See [Phase 3 plan](docs/phase3-arcade.md) and [ADR-006](docs/adr/006-authoritative-arcade.md).
+**Current phase:** Phase 3 arcade on `feat/phase2-social`. Phase 2 social and unified authentication remain in place. Four game simulations and clients, server-only result persistence, two routed game instances and match history are implemented locally. Browser gameplay, restart regression and measured load gates remain open. See [Phase 3 plan](docs/phase3-arcade.md) and [ADR-006](docs/adr/006-authoritative-arcade.md).
 
 ## Ordered work
 

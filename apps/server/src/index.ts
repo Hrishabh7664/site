@@ -17,6 +17,7 @@ import { discoveryRoutes } from "./discovery.js";
 import { techHubRoutes } from "./techHub.js";
 import { notificationRoutes, setNotificationIO } from "./notifications.js";
 import { drainMediaCleanup } from "./services/mediaCleanup.js";
+import { recordMatchResult, ResultError, interruptFailedMatches } from "./gameResults.js";
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
@@ -37,13 +38,25 @@ const createSchema=z.object({gameId:z.string(),map:z.string().min(1).max(40),mod
 app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.ping();r=true;}catch{} try{await pool.query("SELECT 1");d=true;}catch{} return reply.code(r&&d?200:503).send({ok:r&&d,redis:r,db:d});});
 app.get("/api/games",async()=>gameList);
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
-app.post("/api/internal/game/admit",async(req,reply)=>{const expected=process.env.GAME_INTERNAL_SECRET??"";const supplied=req.headers["x-game-internal-secret"];
-  if(typeof supplied!=="string"||expected.length<32||supplied.length!==expected.length||!timingSafeEqual(Buffer.from(supplied),Buffer.from(expected)))return reply.code(403).send({error:{code:"FORBIDDEN"}});
+function validGameSecret(value:unknown){const expected=process.env.GAME_INTERNAL_SECRET??"";if(typeof value!=="string"||expected.length<32)return false;const supplied=Buffer.from(value),secret=Buffer.from(expected);return supplied.length===secret.length&&timingSafeEqual(supplied,secret);}
+app.post("/api/internal/game/admit",async(req,reply)=>{
+  if(!validGameSecret(req.headers["x-game-internal-secret"]))return reply.code(403).send({error:{code:"FORBIDDEN"}});
   const body=z.object({sessionId:z.string().uuid()}).safeParse(req.body);if(!body.success)return reply.code(400).send({error:{code:"INVALID_INPUT"}});
   const account=await session(app,req);if(!account)return reply.code(401).send({error:{code:"UNAUTHORIZED"}});
   const raw=await redis.get(`game:handoff:${body.data.sessionId}`);if(!raw)return reply.code(404).send({error:{code:"MATCH_NOT_FOUND"}});
   const handoff=JSON.parse(raw) as {players:Array<{id:string}>};if(!handoff.players.some(p=>p.id===account.id))return reply.code(403).send({error:{code:"FORBIDDEN"}});
   return {userId:account.id,handoff};
+});
+const resultSchema=z.object({sessionId:z.string().uuid(),gameId:z.enum(["slither","paperio","chess","tankwars"]),roomCode:z.string().min(6).max(6),startedAt:z.iso.datetime(),endedAt:z.iso.datetime(),status:z.literal("completed"),players:z.array(z.object({userId:z.string().uuid(),score:z.number().finite().min(0).max(1000000),rank:z.number().int().min(1).max(40),winner:z.boolean()}).strict()).min(1).max(40)}).strict();
+app.post("/api/internal/game/result",async(req,reply)=>{if(!validGameSecret(req.headers["x-game-internal-secret"]))return reply.code(403).send({error:{code:"FORBIDDEN"}});
+  const serverId=req.headers["x-game-server-id"];if(typeof serverId!=="string"||serverId.length>100)return reply.code(400).send({error:{code:"INVALID_SERVER"}});
+  const parsed=resultSchema.safeParse(req.body);if(!parsed.success)return reply.code(400).send({error:{code:"INVALID_RESULT"}});
+  try{return {ok:true,...await recordMatchResult(parsed.data,serverId)};}catch(error){if(error instanceof ResultError){const status=error.code==="MATCH_NOT_FOUND"?404:error.code==="RESULT_CONFLICT"||error.code==="MATCH_INTERRUPTED"?409:422;return reply.code(status).send({error:{code:error.code}});}throw error;}
+});
+app.get("/api/matches",auth,async(req:AuthRequest,reply)=>{const parsed=z.object({cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(50).default(20)}).safeParse(req.query);if(!parsed.success)return reply.code(400).send({error:{code:"INVALID_QUERY"}});
+  let time:string|null=null,id:string|null=null;if(parsed.data.cursor){try{const [partTime,partId]=Buffer.from(parsed.data.cursor,"base64url").toString().split("|");if(!partTime||!partId||!Number.isFinite(Date.parse(partTime))||!z.string().uuid().safeParse(partId).success)throw new Error();time=partTime;id=partId;}catch{return reply.code(400).send({error:{code:"INVALID_CURSOR"}});}}
+  const found=await pool.query(`SELECT m.id,m.game_id AS "gameId",m.map,m.mode,m.status,m.started_at AS "startedAt",m.ended_at AS "endedAt",p.score::float8 AS score,p.rank,p.winner FROM game_match_participants p JOIN game_matches m ON m.id=p.match_id WHERE p.user_id=$1 AND ($2::timestamptz IS NULL OR (m.started_at,m.id)<($2::timestamptz,$3::uuid)) ORDER BY m.started_at DESC,m.id DESC LIMIT $4`,[req.player.id,time,id,parsed.data.limit+1]);
+  const rows=found.rows.slice(0,parsed.data.limit);const last=rows.at(-1);return {matches:rows,nextCursor:found.rows.length>parsed.data.limit&&last?Buffer.from(`${(last.startedAt as Date).toISOString()}|${last.id}`).toString("base64url"):null};
 });
 app.get("/api/rooms",auth,async(req:any)=>({rooms:await listRooms(String(req.query.gameId??""))}));
 app.get("/api/rooms/code/:code",auth,async(req:any,reply)=>{const room=await getRoom(String(req.params.code).toUpperCase());return room??reply.code(404).send({error:{code:"ROOM_NOT_FOUND",message:"Room not found or expired."}});});
@@ -53,7 +66,7 @@ app.post("/api/rooms/:code/leave",auth,async(req:AuthRequest,reply)=>{try{return
 app.post("/api/rooms/:code/ready",auth,async(req:AuthRequest,reply)=>{try{return await setReady((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/start",auth,async(req:AuthRequest,reply)=>{try{return await startRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/matchmaking/quick",auth,async(req:AuthRequest,reply)=>{const p=z.object({gameId:z.string()}).safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const out=await quickMatch(req.player,p.data.gameId);if(out.joined.players.length===1)io.emit("room:created",{room:out.room});return out;}catch(e){return failure(e,reply);}});
-app.post("/api/session/result",auth,async(_req,reply)=>reply.code(501).send({error:{code:"NOT_IMPLEMENTED",message:"Session result persistence is out of scope for the lobby MVP."}}));
+app.post("/api/session/result",auth,async(_req,reply)=>reply.code(403).send({error:{code:"SERVER_ONLY",message:"Match results are recorded by the game server."}}));
 app.setErrorHandler((error,_req,reply)=>{app.log.error(error);const issue=error as {statusCode?:number;message?:string};const status=issue.statusCode&&issue.statusCode>=400&&issue.statusCode<500?issue.statusCode:500;reply.code(status).send({error:{code:status===500?"INTERNAL_ERROR":"INVALID_REQUEST",message:status===500?"Something went wrong.":issue.message}});});
 
 await redis.del("presence:users");
@@ -70,5 +83,6 @@ io.on("connection",async socket=>{const user=socket.data.user as PlayerSummary;s
 });
 const cleanupTimer=setInterval(()=>{void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));},60*60*1000);
 cleanupTimer.unref();app.addHook('onClose',async()=>clearInterval(cleanupTimer));
+const matchCleanupTimer=setInterval(()=>{void interruptFailedMatches().catch(()=>app.log.error("Match failure cleanup failed"));},15000);matchCleanupTimer.unref();app.addHook("onClose",async()=>clearInterval(matchCleanupTimer));
 await app.listen({port,host:"0.0.0.0"});
 void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));

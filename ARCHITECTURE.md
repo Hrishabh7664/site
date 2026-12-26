@@ -17,9 +17,9 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | Tech Hub | verified locally | `apps/server/src/techHub.ts`, `apps/server/migrations/0014_tech_hub.sql`, `apps/web/src/components/tech/` |
 | Friendships | verified locally | `apps/server/src/socialGraph.ts`, `apps/server/migrations/0009_social_graph.sql`, `apps/web/src/components/friends/` |
 | Conversations | verified locally | `apps/server/src/messaging.ts`, `apps/server/migrations/0010_messaging.sql`, `apps/web/src/components/messages/` |
-| Leaderboards | provisional | Described in `README.md`; `/api/session/result` is explicitly not implemented |
+| Leaderboards | provisional | Match history is implemented; aggregated rankings remain pending |
 | Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |
-| Dedicated game server | verified locally for Slither, Territory Trails, Campus Chess and Campus Tanks transport and simulation; result persistence pending | `apps/game-server/src/`, `apps/game-server/tests/` |
+| Dedicated game server | verified locally for four game transports and simulations, two routed instances, and transactional result persistence | `apps/game-server/src/`, `apps/server/src/gameResults.ts`, `apps/server/migrations/0018_game_matches.sql` |
 | Tournaments | provisional | Described in `README.md`; no tournament route, table, or module found |
 
 ## Runtime and dependency direction
@@ -45,7 +45,7 @@ The lobby coordinates rooms, readiness and handoff. Room admission checks the st
 
 ## Result trust and tournament isolation
 
-**verified:** `/api/session/result` still responds with HTTP 501 and `NOT_IMPLEMENTED`. Room start requires the host and returns a `server_authoritative` handoff. The game server computes results, but persistence and leaderboards are pending. README claims about validated persistent results are **stale** for this revision.
+**verified:** `/api/session/result` rejects browser submissions with HTTP 403. The game server computes results and submits them through the authenticated internal API. PostgreSQL stores match and participant rows transactionally with a digest for idempotency. `/api/matches` returns a student's own history. Aggregated leaderboards and production failure benchmarks remain pending.
 
 Tournament isolation from the implemented social modules is **provisional** because there is no tournament module. Do not infer winner-advance, admin gates, or a tournament trust model from README plans.
 

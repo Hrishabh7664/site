@@ -38,6 +38,7 @@ export class TanksSimulation implements Simulation {
     }this.projectiles=remaining;
   }
   snapshot(_id:string){return{gameId:this.gameId,width:ARENA.width,height:ARENA.height,obstacles:this.obstacles,players:this.players.map(({id,x,y,angle,hp,alive,score,team})=>({id,x,y,angle,hp,alive,score,team})),projectiles:this.projectiles.map(({id,x,y})=>({id,x,y})),mode:this.handoff.config.mode};}
-  result(){const ranked=[...this.players].sort((a,b)=>b.score-a.score);return ranked.map((tank,index)=>({userId:tank.id,score:tank.score,rank:index+1,winner:index===0}));}
+  result(){if(this.handoff.config.mode==="team"){const totals=new Map<number,number>();for(const tank of this.players)totals.set(tank.team,(totals.get(tank.team)??0)+tank.score);const best=Math.max(...totals.values()),winning=[...totals].filter(([,score])=>score===best);return this.players.map(tank=>({userId:tank.id,score:tank.score,rank:best===totals.get(tank.team)?1:2,winner:winning.length===1&&winning[0]![0]===tank.team}));}
+    const ranked=[...this.players].sort((a,b)=>b.score-a.score),best=ranked[0]?.score??0,tied=ranked.filter(tank=>tank.score===best).length;return ranked.map(tank=>({userId:tank.id,score:tank.score,rank:1+ranked.filter(other=>other.score>tank.score).length,winner:tied===1&&tank.score===best}));}
   finished(){return false;}
 }

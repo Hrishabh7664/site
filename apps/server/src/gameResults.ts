@@ -1,0 +1,37 @@
+import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
+import { pool, redis } from "./db/clients.js";
+import type { Handoff } from "./services/roomService.js";
+
+export type ResultInput={sessionId:string;gameId:string;roomCode:string;startedAt:string;endedAt:string;status:"completed";players:Array<{userId:string;score:number;rank:number;winner:boolean}>};
+export class ResultError extends Error {constructor(readonly code:string){super(code);}}
+
+export async function recordMatchStart(handoff:Handoff,existingClient?:PoolClient){const client=existingClient??await pool.connect();try{if(!existingClient)await client.query("BEGIN");
+  await client.query("INSERT INTO game_matches(id,game_id,room_code,server_id,map,mode,status) VALUES($1,$2,$3,$4,$5,$6,'started')",[handoff.sessionId,handoff.gameId,handoff.roomCode,handoff.connection.serverId,handoff.config.map,handoff.config.mode]);
+  for(const player of handoff.players)await client.query("INSERT INTO game_match_participants(match_id,user_id) VALUES($1,$2)",[handoff.sessionId,player.id]);
+  if(!existingClient)await client.query("COMMIT");}catch(error){if(!existingClient)await client.query("ROLLBACK");throw error;}finally{if(!existingClient)client.release();}}
+
+export async function recordMatchResult(input:ResultInput,serverId:string,existingClient?:PoolClient){const canonical={...input,players:[...input.players].sort((a,b)=>a.userId.localeCompare(b.userId))};const digest=createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+ const client=existingClient??await pool.connect();try{if(!existingClient)await client.query("BEGIN");
+  const found=await client.query("SELECT game_id,room_code,server_id,mode,status,result_digest,started_at FROM game_matches WHERE id=$1 FOR UPDATE",[input.sessionId]);const match=found.rows[0];
+  if(!match)throw new ResultError("MATCH_NOT_FOUND");
+  if(match.game_id!==input.gameId||match.room_code!==input.roomCode||match.server_id!==serverId)throw new ResultError("MATCH_MISMATCH");
+  if(match.status==="completed"){if(match.result_digest===digest){if(!existingClient)await client.query("COMMIT");return {idempotent:true};}throw new ResultError("RESULT_CONFLICT");}
+  if(match.status!=="started")throw new ResultError("MATCH_INTERRUPTED");
+  const participants=await client.query("SELECT user_id FROM game_match_participants WHERE match_id=$1 ORDER BY user_id",[input.sessionId]);const expected=participants.rows.map(row=>String(row.user_id)).sort();const submitted=canonical.players.map(player=>player.userId);
+  if(expected.length!==submitted.length||expected.some((id,index)=>id!==submitted[index])||new Set(submitted).size!==submitted.length)throw new ResultError("PARTICIPANT_MISMATCH");
+  const started=Date.parse(input.startedAt),ended=Date.parse(input.endedAt),created=Date.parse(match.started_at);
+  if(!Number.isFinite(started)||!Number.isFinite(ended)||ended<started||started<created-30000||ended>Date.now()+30000)throw new ResultError("INVALID_MATCH_TIME");
+  const winners=canonical.players.filter(player=>player.winner);
+  if(canonical.players.some(player=>player.rank>expected.length||player.winner&&player.rank!==1)||winners.length>1&&(match.game_id!=="tankwars"||match.mode!=="team"))throw new ResultError("INVALID_RANKING");
+  for(const player of canonical.players)await client.query("UPDATE game_match_participants SET score=$3,rank=$4,winner=$5 WHERE match_id=$1 AND user_id=$2",[input.sessionId,player.userId,player.score,player.rank,player.winner]);
+  await client.query("UPDATE game_matches SET status='completed',ended_at=$2,result_digest=$3 WHERE id=$1",[input.sessionId,input.endedAt,digest]);
+  if(!existingClient)await client.query("COMMIT");return {idempotent:false};
+ }catch(error){if(!existingClient)await client.query("ROLLBACK");throw error;}finally{if(!existingClient)client.release();}}
+
+export async function interruptFailedMatches(){const matches=await pool.query("SELECT id,server_id,room_code FROM game_matches WHERE status='started' AND started_at<now()-interval '30 seconds' ORDER BY started_at LIMIT 50");let count=0;
+ for(const match of matches.rows){if(await redis.exists(`game:pending-result:${match.id}`))continue;const raw=await redis.get(`gameserver:instance:${match.server_id}`),owner=await redis.get(`game:session:${match.id}:owner`);let bootId="";try{bootId=raw?String(JSON.parse(raw).bootId):"";}catch{}if(bootId&&owner===`${match.server_id}:${bootId}`)continue;
+  const updated=await pool.query("UPDATE game_matches SET status='interrupted',ended_at=now() WHERE id=$1 AND status='started' RETURNING id",[match.id]);if(!updated.rowCount)continue;count++;
+  const players=await pool.query("SELECT user_id FROM game_match_participants WHERE match_id=$1",[match.id]);await redis.multi().del(`game:session:${match.id}:owner`,`game:handoff:${match.id}`,`room:${match.room_code}`,`room:${match.room_code}:members`).zrem(`gameserver:instance:${match.server_id}:rooms`,match.id).exec();
+  for(const player of players.rows)await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",1,`userRoom:${player.user_id}`,match.room_code);
+ }return count;}

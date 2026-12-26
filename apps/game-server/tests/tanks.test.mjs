@@ -20,3 +20,7 @@ test('obstacles block movement and team damage is disabled',()=>{
   game.input('tank-0',{seq:2,moveX:0,moveY:0,fire:true,angle:0});for(let n=0;n<50;n++)game.tick(1/30);
   assert.equal(game.players[2].hp,100);
 });
+test('team winners follow team scores, not individual rank',()=>{
+  const game=new TanksSimulation(handoff('team'));game.players[0].score=2;game.players[1].score=1;game.players[2].score=0;
+  const result=game.result();assert.equal(result.find(player=>player.userId==='tank-0').winner,true);assert.equal(result.find(player=>player.userId==='tank-2').winner,true);assert.equal(result.find(player=>player.userId==='tank-1').winner,false);
+});

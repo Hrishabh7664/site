@@ -348,11 +348,11 @@ A curl smoke script is included at `scripts/smoke-test.sh` for health, registry,
 
 ## Session handoff contract
 
-`POST /api/rooms/:code/start` returns a `SessionHandoff` with the game ID, room code, player summaries, game config, and `connection.mode = "host_authoritative"`. The placeholder screen demonstrates consuming this contract. A future game client can open its own runtime and use the room's signaling channel to negotiate peer connectivity; game state remains on the players' machines.
+`POST /api/rooms/:code/start` returns a handoff with the game ID, room code, player summaries, game config, and `connection.mode = "server_authoritative"`. The game client connects to the assigned game server with the existing student session. Slither, Territory Trails, Campus Chess and Campus Tanks validate play on the server. See [the current networking contract](docs/game-networking.md) for implemented behavior and open verification gates.
 
 ## Authentication replacement
 
-`POST /api/auth/dev-login` is deliberately a development stub and upserts a username/display name without a password. **REPLACE WITH COLLEGE EMAIL OAUTH** before using this for real students. Keep the same `PlayerSummary` shape and JWT verification boundary so the lobby UI and room APIs do not need to change.
+The landing page uses college email signup, one-time email verification, password login and refresh sessions. The arcade uses the same account and JWT session. See [architecture status](ARCHITECTURE.md) for verified behavior.
 
 ## Growth path
 

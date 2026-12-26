@@ -1,5 +1,7 @@
 # ADR-001: Arcade lobby and host-authoritative handoff
 
+Historical MVP decision. Superseded for competitive gameplay by [ADR-006](006-authoritative-arcade.md).
+
 **Status:** Accepted
 
 ## Context
