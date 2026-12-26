@@ -1,6 +1,6 @@
 # Phase 3 arcade implementation plan
 
-Status: implementation in progress. The dedicated server foundation was committed as `2c4901d`. Slither transport and simulation pass unit and two-room socket tests; gameplay browser verification and 40-client load testing remain open. Targets below require measured validation.
+Status: implementation in progress. The dedicated server foundation was committed as `2c4901d`; authoritative Slither as `65ba926`. Territory Trails simulation and client now pass unit, build and socket tests; browser gameplay verification and 40-client load testing remain open. Targets below require measured validation.
 
 1. Shared foundation: independent game server, signed identity handoff, atomic room allocation, owner leases, capacity and routing, Socket.IO game contract, tests and Compose health checks.
 2. Slither: migrate the existing renderer and gameplay to server simulation, input validation, 30 Hz ticks, bounded snapshots, score and end state.

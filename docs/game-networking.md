@@ -1,6 +1,6 @@
 # Arcade networking contract
 
-Current implementation status: Slither transport and simulation are implemented locally. Result persistence, multi-instance public routing, gameplay browser tests and measured 40-player capacity remain pending.
+Current implementation status: Slither and Territory Trails transport and simulations are implemented locally. Result persistence, multi-instance public routing, gameplay browser tests and measured 40-player capacity remain pending.
 
 ## Ownership and admission
 
@@ -13,6 +13,8 @@ The local gateway routes `/game/socket.io/` to one game server. Public routing t
 Game Socket.IO uses WebSocket transport only and `handshake.auth` of `{token,sessionId}`. Clients send `game:input` with increasing `seq`; Slither uses `angle` in radians and `boost`. Inputs over 45 per second, stale sequences, non-finite angles and out of range movement are rejected. The server sends `game:snapshot` at 15 Hz with nearby snakes, a food delta, rank, alive count and a five-player leaderboard. The first snapshot after connection contains all nearby food; later snapshots carry changed food and removed IDs. `game:ended` carries a server computed result.
 
 Slither ticks at 30 Hz independent of browser rendering. Food, movement, growth, collision and scores are computed on the game server. The browser still runs a separate practice simulation without multiplayer results. Per-room metrics track ticks, missed ticks, maximum tick duration, rejected inputs and snapshot bytes.
+
+Territory Trails ticks at 20 Hz with 10 Hz snapshots. The server uses typed arrays for cell ownership and trails. A flood fill handles one completed capture per tick to bound work. Snapshots send a full map at admission and only changed cells in 16 by 16 chunks thereafter. Movement, elimination, respawn, capture and score calculations stay on the server. The browser uses original canvas graphics and sends direction inputs only.
 
 ## Remaining gates
 
