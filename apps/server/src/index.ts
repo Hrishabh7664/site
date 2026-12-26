@@ -1,4 +1,5 @@
 import Fastify, { type FastifyRequest } from "fastify";
+import { timingSafeEqual } from "node:crypto";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 import cookie from "@fastify/cookie";
@@ -36,6 +37,14 @@ const createSchema=z.object({gameId:z.string(),map:z.string().min(1).max(40),mod
 app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.ping();r=true;}catch{} try{await pool.query("SELECT 1");d=true;}catch{} return reply.code(r&&d?200:503).send({ok:r&&d,redis:r,db:d});});
 app.get("/api/games",async()=>gameList);
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
+app.post("/api/internal/game/admit",async(req,reply)=>{const expected=process.env.GAME_INTERNAL_SECRET??"";const supplied=req.headers["x-game-internal-secret"];
+  if(typeof supplied!=="string"||expected.length<32||supplied.length!==expected.length||!timingSafeEqual(Buffer.from(supplied),Buffer.from(expected)))return reply.code(403).send({error:{code:"FORBIDDEN"}});
+  const body=z.object({sessionId:z.string().uuid()}).safeParse(req.body);if(!body.success)return reply.code(400).send({error:{code:"INVALID_INPUT"}});
+  const account=await session(app,req);if(!account)return reply.code(401).send({error:{code:"UNAUTHORIZED"}});
+  const raw=await redis.get(`game:handoff:${body.data.sessionId}`);if(!raw)return reply.code(404).send({error:{code:"MATCH_NOT_FOUND"}});
+  const handoff=JSON.parse(raw) as {players:Array<{id:string}>};if(!handoff.players.some(p=>p.id===account.id))return reply.code(403).send({error:{code:"FORBIDDEN"}});
+  return {userId:account.id,handoff};
+});
 app.get("/api/rooms",auth,async(req:any)=>({rooms:await listRooms(String(req.query.gameId??""))}));
 app.get("/api/rooms/code/:code",auth,async(req:any,reply)=>{const room=await getRoom(String(req.params.code).toUpperCase());return room??reply.code(404).send({error:{code:"ROOM_NOT_FOUND",message:"Room not found or expired."}});});
 app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=gameList.find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||!game.maps.includes(p.data.map)||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});
