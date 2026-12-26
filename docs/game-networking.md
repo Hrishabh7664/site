@@ -1,6 +1,6 @@
 # Arcade networking contract
 
-Current implementation status: Slither and Territory Trails transport and simulations are implemented locally. Result persistence, multi-instance public routing, gameplay browser tests and measured 40-player capacity remain pending.
+Current implementation status: Slither, Territory Trails and Campus Chess transport and simulations are implemented locally. Result persistence, multi-instance public routing, gameplay browser tests and measured 40-player capacity remain pending.
 
 ## Ownership and admission
 
@@ -15,6 +15,8 @@ Game Socket.IO uses WebSocket transport only and `handshake.auth` of `{token,ses
 Slither ticks at 30 Hz independent of browser rendering. Food, movement, growth, collision and scores are computed on the game server. The browser still runs a separate practice simulation without multiplayer results. Per-room metrics track ticks, missed ticks, maximum tick duration, rejected inputs and snapshot bytes.
 
 Territory Trails ticks at 20 Hz with 10 Hz snapshots. The server uses typed arrays for cell ownership and trails. A flood fill handles one completed capture per tick to bound work. Snapshots send a full map at admission and only changed cells in 16 by 16 chunks thereafter. Movement, elimination, respawn, capture and score calculations stay on the server. The browser uses original canvas graphics and sends direction inputs only.
+
+Campus Chess validates moves and end conditions with [chess.js](https://github.com/jhlywa/chess.js), a headless TypeScript chess rules library. The server assigns colors from the admitted roster and validates turn order, promotion, clocks, resignation, draw offers and acceptance. Board snapshots follow moves and a one-second clock timer; there is no continuous simulation or snapshot loop. The browser displays the board and sends move requests. Each side has a five-minute blitz clock or ten-minute rapid clock.
 
 ## Remaining gates
 
