@@ -19,7 +19,7 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | Conversations | verified locally | `apps/server/src/messaging.ts`, `apps/server/migrations/0010_messaging.sql`, `apps/web/src/components/messages/` |
 | Leaderboards | provisional | Described in `README.md`; `/api/session/result` is explicitly not implemented |
 | Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |
-| Dedicated game server | verified locally for Slither, Territory Trails and Campus Chess transport and simulation; result persistence pending | `apps/game-server/src/`, `apps/game-server/tests/` |
+| Dedicated game server | verified locally for Slither, Territory Trails, Campus Chess and Campus Tanks transport and simulation; result persistence pending | `apps/game-server/src/`, `apps/game-server/tests/` |
 | Tournaments | provisional | Described in `README.md`; no tournament route, table, or module found |
 
 ## Runtime and dependency direction

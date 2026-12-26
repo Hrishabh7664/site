@@ -11,11 +11,12 @@ test('two clients receive server snapshots and cannot join another owner', {skip
   const secondSessionId=randomUUID(),secondHandoff={...handoff,sessionId:secondSessionId,roomCode:randomUUID().replaceAll('-','').slice(0,6).toUpperCase()};
   const paperSessionId=randomUUID(),paperHandoff={...handoff,sessionId:paperSessionId,gameId:'paperio',roomCode:randomUUID().replaceAll('-','').slice(0,6).toUpperCase(),config:{...handoff.config,map:'Campus'}};
   const chessSessionId=randomUUID(),chessHandoff={...handoff,sessionId:chessSessionId,gameId:'chess',roomCode:randomUUID().replaceAll('-','').slice(0,6).toUpperCase(),config:{...handoff.config,map:'Classic',mode:'blitz',durationSeconds:1500}};
+  const tankSessionId=randomUUID(),tankHandoff={...handoff,sessionId:tankSessionId,gameId:'tankwars',roomCode:randomUUID().replaceAll('-','').slice(0,6).toUpperCase(),config:{...handoff.config,map:'Dust',mode:'ffa'}};
   const redis=new Redis(process.env.REDIS_URL??'redis://redis:6379');
   const backend=createServer(async(req,res)=>{const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks).toString()||'{}');
     if(req.headers['x-game-internal-secret']!==secret){res.writeHead(403);res.end();return;}
-    if(req.url==='/api/internal/game/admit'&&[sessionId,secondSessionId,paperSessionId,chessSessionId].includes(body.sessionId)){const userId=req.headers.authorization==='Bearer token-a'?'player-a':req.headers.authorization==='Bearer token-b'?'player-b':null;
-      if(!userId){res.writeHead(401);res.end();return;}res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({userId,handoff:body.sessionId===sessionId?handoff:body.sessionId===secondSessionId?secondHandoff:body.sessionId===paperSessionId?paperHandoff:chessHandoff}));return;}
+    if(req.url==='/api/internal/game/admit'&&[sessionId,secondSessionId,paperSessionId,chessSessionId,tankSessionId].includes(body.sessionId)){const userId=req.headers.authorization==='Bearer token-a'?'player-a':req.headers.authorization==='Bearer token-b'?'player-b':null;
+      if(!userId){res.writeHead(401);res.end();return;}res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({userId,handoff:body.sessionId===sessionId?handoff:body.sessionId===secondSessionId?secondHandoff:body.sessionId===paperSessionId?paperHandoff:body.sessionId===chessSessionId?chessHandoff:tankHandoff}));return;}
     res.writeHead(404);res.end();});
   await new Promise(resolve=>backend.listen(0,'127.0.0.1',resolve));const backendPort=backend.address().port;
   const port=32000+Math.floor(Math.random()*1000);let child;const sockets=[];
@@ -24,6 +25,7 @@ test('two clients receive server snapshots and cannot join another owner', {skip
     await redis.set(`game:session:${secondSessionId}:owner`,id,'EX',30);
     await redis.set(`game:session:${paperSessionId}:owner`,id,'EX',30);
     await redis.set(`game:session:${chessSessionId}:owner`,id,'EX',30);
+    await redis.set(`game:session:${tankSessionId}:owner`,id,'EX',30);
     child=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),GAME_SERVER_ID:id,GAME_INTERNAL_SECRET:secret,BACKEND_INTERNAL_URL:`http://127.0.0.1:${backendPort}`},stdio:'ignore'});
     for(let i=0;i<60;i++){try{if((await fetch(`http://127.0.0.1:${port}/health`)).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}
     async function connect(token,matchId=sessionId){const ws=new WebSocket(`ws://127.0.0.1:${port}/game/socket.io/?EIO=4&transport=websocket`);sockets.push(ws);const events=[];
@@ -44,8 +46,13 @@ test('two clients receive server snapshots and cannot join another owner', {skip
     await move(white,1,'f2','f3',1);await move(black,1,'e7','e5',2);await move(white,2,'g2','g4',3);await move(black,2,'d8','h4',4);
     for(let i=0;i<30&&!white.some(event=>event[0]==='game:ended');i++)await new Promise(resolve=>setTimeout(resolve,100));
     assert.equal(white.find(event=>event[0]==='game:ended')?.[1].players.find(player=>player.userId==='player-b').winner,true);
-    assert.equal((await (await fetch(`http://127.0.0.1:${port}/health`)).json()).rooms,3);
+    const tank=await connect('token-a',tankSessionId);for(let i=0;i<30&&!tank.some(event=>event[0]==='game:snapshot');i++)await new Promise(resolve=>setTimeout(resolve,100));
+    const initialTank=tank.find(event=>event[0]==='game:snapshot')?.[1];assert.equal(initialTank.gameId,'tankwars');const x=initialTank.players.find(player=>player.id==='player-a').x;
+    tank.socket.send(`42${JSON.stringify(['game:input',{seq:1,moveX:1,moveY:0,angle:0,fire:true}])}`);
+    for(let i=0;i<30&&!tank.some(event=>event[0]==='game:snapshot'&&event[1].players?.find(player=>player.id==='player-a')?.x>x);i++)await new Promise(resolve=>setTimeout(resolve,100));
+    assert.ok(tank.some(event=>event[0]==='game:snapshot'&&event[1].players?.find(player=>player.id==='player-a')?.x>x));
+    assert.equal((await (await fetch(`http://127.0.0.1:${port}/health`)).json()).rooms,4);
     await redis.set(`game:session:${sessionId}:owner`,'other-owner','EX',30);
     const denied=await connect('token-a');await new Promise(resolve=>setTimeout(resolve,300));assert.equal(denied.some(event=>event[0]==='game:snapshot'),false);
-  }finally{for(const ws of sockets)ws.close();child?.kill();backend.close();await redis.del(`game:session:${sessionId}:owner`,`game:session:${secondSessionId}:owner`,`game:session:${paperSessionId}:owner`,`game:session:${chessSessionId}:owner`,`gameserver:instance:${id}`);redis.disconnect();}
+  }finally{for(const ws of sockets)ws.close();child?.kill();backend.close();await redis.del(`game:session:${sessionId}:owner`,`game:session:${secondSessionId}:owner`,`game:session:${paperSessionId}:owner`,`game:session:${chessSessionId}:owner`,`game:session:${tankSessionId}:owner`,`gameserver:instance:${id}`);redis.disconnect();}
 });

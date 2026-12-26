@@ -1,6 +1,6 @@
 # Arcade networking contract
 
-Current implementation status: Slither, Territory Trails and Campus Chess transport and simulations are implemented locally. Result persistence, multi-instance public routing, gameplay browser tests and measured 40-player capacity remain pending.
+Current implementation status: Slither, Territory Trails, Campus Chess and Campus Tanks transport and simulations are implemented locally. Result persistence, multi-instance public routing, gameplay browser tests and measured 40-player capacity remain pending.
 
 ## Ownership and admission
 
@@ -17,6 +17,8 @@ Slither ticks at 30 Hz independent of browser rendering. Food, movement, growth,
 Territory Trails ticks at 20 Hz with 10 Hz snapshots. The server uses typed arrays for cell ownership and trails. A flood fill handles one completed capture per tick to bound work. Snapshots send a full map at admission and only changed cells in 16 by 16 chunks thereafter. Movement, elimination, respawn, capture and score calculations stay on the server. The browser uses original canvas graphics and sends direction inputs only.
 
 Campus Chess validates moves and end conditions with [chess.js](https://github.com/jhlywa/chess.js), a headless TypeScript chess rules library. The server assigns colors from the admitted roster and validates turn order, promotion, clocks, resignation, draw offers and acceptance. Board snapshots follow moves and a one-second clock timer; there is no continuous simulation or snapshot loop. The browser displays the board and sends move requests. Each side has a five-minute blitz clock or ten-minute rapid clock.
+
+Campus Tanks ticks at 30 Hz and sends 20 Hz snapshots. The server caps movement speed, checks tank and projectile collisions against the selected original Dust or Bunker map, applies damage, respawns destroyed tanks and scores eliminations. Team mode blocks friendly fire. The browser interpolates between snapshots and sends movement, aim and fire inputs; the server never accepts client damage or score claims.
 
 ## Remaining gates
 

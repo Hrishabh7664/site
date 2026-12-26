@@ -7,6 +7,7 @@ import type { Handoff } from "./contracts.js";
 import { SlitherSimulation } from "./slither/index.js";
 import { PaperSimulation } from "./paper/index.js";
 import { ChessSimulation } from "./chess/index.js";
+import { TanksSimulation } from "./tanks/index.js";
 
 const id=process.env.GAME_SERVER_ID??randomUUID();
 const port=Number(process.env.PORT??3100);
@@ -36,6 +37,7 @@ export function registerGame(gameId:string,factory:Factory){factories.set(gameId
 registerGame("slither",handoff=>new SlitherSimulation(handoff));
 registerGame("paperio",handoff=>new PaperSimulation(handoff));
 registerGame("chess",handoff=>new ChessSimulation(handoff));
+registerGame("tankwars",handoff=>new TanksSimulation(handoff));
 io.on("connection",async socket=>{const {userId,handoff}=socket.data.admission as Admission;let room=rooms.get(handoff.sessionId);
   if(!room){const factory=factories.get(handoff.gameId);if(!factory){socket.disconnect(true);return;}
     if(rooms.size>=capacity){socket.disconnect(true);return;}
