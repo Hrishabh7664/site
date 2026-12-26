@@ -4,10 +4,10 @@ const domain=process.env.TEST_COLLEGE_DOMAIN;
 if(!domain)throw Error('TEST_COLLEGE_DOMAIN is required');
 const reusable=Boolean(process.env.TEST_MESSAGE_EMAIL_A&&process.env.TEST_MESSAGE_EMAIL_B);
 const password=reusable?(process.env.TEST_MESSAGE_PASSWORD??'Graph-Test-2026!'):'Browser-Messages-2026!';
-async function register(request:APIRequestContext,label:string){const email=`test.chat${Date.now()}${label.toLowerCase()}_it_2025@${domain}`,visibleName=`Chat${label}${Date.now().toString().slice(-5)}`;
-  const created=await request.post('http://localhost:8080/api/auth/register',{data:{email,password,name:`Chat ${label}`,visibleName}});expect(created.status()).toBe(202);
+async function register(request:APIRequestContext,label:string){const email=`test.chat${Date.now()}${label.toLowerCase()}_it_2025@${domain}`;
+  const created=await request.post('http://localhost:8080/api/auth/register',{data:{email,password}});expect(created.status()).toBe(202);
   const mail=await request.get(`http://localhost:8025/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);expect(mail.ok()).toBeTruthy();const code=/\b\d{6}\b/.exec(await mail.text())?.[0];expect(code).toBeTruthy();
-  const verified=await request.post('http://localhost:8080/api/auth/verification/confirm',{data:{email,code}});expect(verified.ok()).toBeTruthy();const data=await verified.json();return {email,id:data.user.id as string,token:data.token as string,visibleName};}
+  const verified=await request.post('http://localhost:8080/api/auth/verification/confirm',{data:{email,code}});expect(verified.ok()).toBeTruthy();const data=await verified.json();return {email,id:data.user.id as string,token:data.token as string,visibleName:data.user.visibleName as string};}
 async function openSession(page:Page,token:string){await page.addInitScript(value=>localStorage.setItem('campus_session_token',value),token);await page.goto('http://localhost:8080/feed');}
 async function account(request:APIRequestContext,email:string){const login=await request.post('http://localhost:8080/api/auth/login',{data:{email,password}});expect(login.ok()).toBeTruthy();const data=await login.json();return {email,id:data.user.id as string,token:data.token as string,visibleName:data.user.visibleName as string};}
 async function ensureFriends(request:APIRequestContext,a:Awaited<ReturnType<typeof account>>,b:Awaited<ReturnType<typeof account>>){

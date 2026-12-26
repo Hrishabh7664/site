@@ -6,16 +6,15 @@ const mailpit=process.env.TEST_MAILPIT_BASE??'http://localhost:8025';
 const domain=process.env.TEST_COLLEGE_DOMAIN;
 if(!domain)throw Error('TEST_COLLEGE_DOMAIN is required');
 async function call(path,method='GET',body,token){const response=await fetch(`${base}/api${path}`,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,data:await response.json()};}
-async function register(label){const email=`test.default${Date.now()}${label}_it_2025@${domain}`,visibleName=`Default${label}${Date.now().toString().slice(-5)}`,password='Profile-Default-2026!';const result=await call('/auth/register','POST',{email,password,name:`Default ${label}`,visibleName});assert.equal(result.status,202,JSON.stringify(result.data));return {email,visibleName,password};}
-async function verify(account){const mail=await fetch(`${mailpit}/view/latest.txt?query=${encodeURIComponent(`to:${account.email}`)}`);assert.equal(mail.status,200);const code=/\b\d{6}\b/.exec(await mail.text())?.[0];assert.ok(code);const result=await call('/auth/verification/confirm','POST',{email:account.email,code});assert.equal(result.status,200);return {...account,id:result.data.user.id,token:result.data.token};}
+async function register(label){const email=`test.default${Date.now()}${label}_it_2025@${domain}`,password='Profile-Default-2026!';const result=await call('/auth/register','POST',{email,password});assert.equal(result.status,202,JSON.stringify(result.data));return {email,password};}
+async function verify(account){const mail=await fetch(`${mailpit}/view/latest.txt?query=${encodeURIComponent(`to:${account.email}`)}`);assert.equal(mail.status,200);const code=/\b\d{6}\b/.exec(await mail.text())?.[0];assert.ok(code);const result=await call('/auth/verification/confirm','POST',{email:account.email,code});assert.equal(result.status,200);return {...account,id:result.data.user.id,token:result.data.token,visibleName:result.data.user.visibleName};}
 async function search(token,name){const result=await call(`/profile/search?q=${encodeURIComponent(name)}`,'GET',undefined,token);assert.equal(result.status,200);return result.data.items;}
 
 test('new verified profiles are college-visible by default and preserve privacy controls',{timeout:60000},async()=>{
   const pendingA=await register('a'),pendingB=await register('b');
   assert.equal((await call('/auth/login','POST',{email:pendingA.email,password:pendingA.password})).status,403);
-  assert.equal((await call('/profile/search?q=Default')).status,401);
+  assert.equal((await call('/profile/search?q=Student')).status,401);
   const a=await verify(pendingA);
-  assert.equal((await search(a.token,pendingB.visibleName)).length,0);
   const b=await verify(pendingB);
   for(const account of [a,b]){const own=await call('/profile/me','GET',undefined,account.token);assert.equal(own.status,200);assert.equal(own.data.privacyProfile,'college');assert.equal(own.data.discoverByName,false);}
   assert.ok((await search(a.token,b.visibleName)).some(item=>item.id===b.id));assert.ok((await search(b.token,a.visibleName)).some(item=>item.id===a.id));

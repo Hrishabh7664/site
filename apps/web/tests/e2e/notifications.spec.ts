@@ -4,7 +4,7 @@ const domain=process.env.TEST_COLLEGE_DOMAIN;
 if(!domain)throw Error('TEST_COLLEGE_DOMAIN is required');
 async function account(request:APIRequestContext,label:string){
   const email=`test.browsernotice${Date.now()}${label}_it_2025@${domain}`;
-  const created=await request.post('/api/auth/register',{data:{email,password:'Browser-Notice-2026!',name:`Browser Notice ${label}`,visibleName:`Notice${label}${Date.now().toString().slice(-5)}`}});expect(created.status()).toBe(202);
+  const created=await request.post('/api/auth/register',{data:{email,password:'Browser-Notice-2026!'}});expect(created.status()).toBe(202);
   const mail=await request.get(`http://localhost:8025/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);const code=/\b\d{6}\b/.exec(await mail.text())?.[0];expect(code).toBeTruthy();
   const verified=await request.post('/api/auth/verification/confirm',{data:{email,code}});expect(verified.status()).toBe(200);return await verified.json() as {token:string;user:{id:string}};
 }

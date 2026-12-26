@@ -11,8 +11,8 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await page.getByLabel('College email').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByLabel('Confirm password').fill(password);
-  await page.getByLabel('Real name').fill('Browser Probe');
-  await page.getByLabel('Visible name').fill('BrowserProbe');
+  await expect(page.getByLabel('Real name')).toHaveCount(0);
+  await expect(page.getByLabel('Visible name')).toHaveCount(0);
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByLabel('Six-digit code')).toBeVisible();
   const message = await request.get(`http://localhost:8025/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);
@@ -22,6 +22,11 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await page.getByLabel('Six-digit code').fill(code!);
   await page.getByRole('button', { name: 'Verify email' }).click();
   await expect(page).toHaveURL(/\/feed$/);
+  const profileResponse = await request.get('/api/profile/me', { headers: { Authorization: `Bearer ${await page.evaluate(() => localStorage.getItem('campus_session_token'))}` } });
+  expect(profileResponse.ok()).toBeTruthy();
+  const profile = await profileResponse.json() as { visibleName: string; name: string };
+  expect(profile.name).toMatch(/^Test Browser\d+$/);
+  expect(profile.visibleName).toMatch(/^[A-Z][A-Za-z]+(?:\d{4})?$/);
   const postText = `Browser campus post ${Date.now()}`;
   await page.getByLabel('Share something with your campus').fill(postText);
   await page.getByRole('button', { name: 'Publish' }).click();
@@ -40,7 +45,7 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await expect(page.getByRole('article').filter({ hasText: attachmentText }).getByRole('link', { name: 'Download browser.pdf' })).toBeVisible();
   if (page.viewportSize()!.width <= 650) await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'My profile' }).click();
-  await expect(page.getByRole('heading', { name: 'BrowserProbe' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: profile.visibleName })).toBeVisible();
   await page.getByLabel('Biography').fill('Browser verified biography');
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect(page.getByText('Profile saved.')).toBeVisible();
@@ -53,8 +58,8 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
     await page.goto('/search');
   }
   await expect(page.getByRole('heading', { name: 'Search students' })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Search students' }).last().fill('BrowserProbe');
-  await expect(page.getByRole('link', { name: /BrowserProbe/ }).last()).toBeVisible();
+  await page.getByRole('textbox', { name: 'Search students' }).last().fill(profile.visibleName);
+  await expect(page.getByRole('link', { name: profile.visibleName }).last()).toBeVisible();
   await page.goto('/communities');
   await expect(page.getByRole('heading', { name: 'Find your communities' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Campus', exact: true })).toBeVisible();

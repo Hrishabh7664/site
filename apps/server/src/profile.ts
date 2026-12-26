@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from './db/clients.js';
 import { session } from './auth.js';
 import { blocked, friends } from './socialGraph.js';
+import { isVisibleNameConflict } from './services/studentIdentity.js';
 
 const idSchema = z.string().uuid();
 const tag = z.string().trim().min(1).max(40);
@@ -82,7 +83,7 @@ export function profileRoutes(app: FastifyInstance) {
       await client.query(`UPDATE users SET ${setters} WHERE id=$1`, [account.id, ...entries.map(([, value]) => value)]);
       if(parsed.data.privacyProfile&&parsed.data.privacyProfile!=='college')await client.query('UPDATE discovery_preferences SET opt_in=false,updated_at=now() WHERE user_id=$1',[account.id]);
       await client.query('COMMIT');
-    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+    }catch(cause){await client.query('ROLLBACK');if(isVisibleNameConflict(cause))return reply.code(409).send({error:{code:'VISIBLE_NAME_TAKEN',message:'Visible name is already in use.',field:'visibleName'}});throw cause;}finally{client.release();}
     return (await pool.query(ownSelect, [account.id])).rows[0];
   });
 }

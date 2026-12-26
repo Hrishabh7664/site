@@ -12,8 +12,6 @@ export default function AuthLanding({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [name, setName] = useState('');
-  const [visibleName, setVisibleName] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,7 +32,7 @@ export default function AuthLanding({ onDone }: { onDone: () => void }) {
     setBusy(true);
     try {
       if (mode === 'login') { await login(email, password); onDone(); }
-      else if (mode === 'signup') { await api.register({ email, password, name, visibleName }); switchMode('verify'); setResendAvailableAt(Date.now()+60000); setNotice('Check your email for a six-digit verification code.'); }
+      else if (mode === 'signup') { await api.register({ email, password }); switchMode('verify'); setResendAvailableAt(Date.now()+60000); setNotice('Check your email for a six-digit verification code.'); }
       else if (mode === 'verify') { const result = await api.verify(email, code); localStorage.setItem(tokenKey, result.token); onDone(); }
       else if (mode === 'recover') { await api.requestRecovery(email); switchMode('reset'); setNotice('If the account exists, a recovery code has been sent.'); }
       else { await api.completeRecovery(email, code, password); switchMode('login'); setNotice('Password updated. Log in with your new password.'); }
@@ -57,7 +55,6 @@ export default function AuthLanding({ onDone }: { onDone: () => void }) {
       <label htmlFor="college-email">College email</label><input id="college-email" type="email" value={email} onChange={event => setEmail(event.target.value.toLowerCase())} placeholder="firstname.lastname_branch_year@college.edu" required/>
       {(mode === 'login' || mode === 'signup' || mode === 'reset') && <><label htmlFor="college-password">Password</label><input id="college-password" type="password" value={password} onChange={event => setPassword(event.target.value)} required/></>}
       {(mode === 'signup' || mode === 'reset') && <><label htmlFor="college-confirm">Confirm password</label><input id="college-confirm" type="password" value={confirm} onChange={event => setConfirm(event.target.value)} required/></>}
-      {mode === 'signup' && <><label htmlFor="college-name">Real name</label><input id="college-name" value={name} onChange={event => setName(event.target.value)} required/><label htmlFor="college-visible">Visible name</label><input id="college-visible" value={visibleName} onChange={event => setVisibleName(event.target.value)} minLength={3} maxLength={20} required/></>}
       {(mode === 'verify' || mode === 'reset') && <><label htmlFor="college-code">Six-digit code</label><input id="college-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={event => setCode(event.target.value.replace(/\D/g,''))} required/></>}
       {error && <small role="alert">{error}</small>}{notice && <small role="status">{notice}</small>}
       <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Please wait...' : ({ login: 'Log in', signup: 'Create account', verify: 'Verify email', recover: 'Send recovery code', reset: 'Reset password' }[mode])} <ArrowRight size={17}/></button>

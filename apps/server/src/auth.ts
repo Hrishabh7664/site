@@ -7,6 +7,7 @@ import { pool, redis } from "./db/clients.js";
 import { challengeSecret, collegeDomains, jwtSecret } from "./config.js";
 import { mailer } from "./services/mailer.js";
 import { otpEmail } from './services/otpEmail.js';
+import { createWithGeneratedVisibleName, isVisibleNameConflict, realNameFromCollegeEmail } from './services/studentIdentity.js';
 import { autoJoinDefaults } from "./services/communityService.js";
 
 export const branches = ["it", "ce", "extc", "mech", "civil", "electrical", "aids", "ecs"] as const;
@@ -85,7 +86,7 @@ export async function session(app: FastifyInstance, request: FastifyRequest): Pr
 export function authRoutes(app: FastifyInstance) {
   app.post("/api/auth/register", async (request, reply) => {
     if (await limited(request, reply, "register", "ip", 30, 3600)) return;
-    const parsed = z.object({ email: z.string(), password: passwordRule, name: nameRule, visibleName: visibleRule }).safeParse(request.body);
+    const parsed = z.object({ email: z.string(), password: passwordRule }).safeParse(request.body);
     if (!parsed.success) {
       const field = parsed.error.issues[0]?.path[0]?.toString() ?? "input";
       if (field === "password") return reply.code(400).send({ error: { code: "INVALID_FIELD", field, message: Array.from((request.body as {password?:string})?.password ?? "").length > 256 ? "Password must be at most 256 characters." : "Password must be at least 8 characters." } });
@@ -93,14 +94,27 @@ export function authRoutes(app: FastifyInstance) {
     }
     const data = parsed.data, student = parseCollegeEmail(data.email);
     if (!student) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
-    const username = `student_${randomBytes(8).toString("hex")}`;
+    const name = realNameFromCollegeEmail(student.firstName, student.lastName);
+    const [firstName, lastName] = name.split(' ');
+    const passwordHash = await digest(data.password);
+    let userId: string;
     try {
-      const result = await pool.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url,privacy_profile)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'college') RETURNING id`,
-        [data.email, username, data.name, student.firstName, student.lastName, student.branch, student.admissionYear, await digest(data.password), data.visibleName, `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(username)}`]);
-      await sendChallenge(result.rows[0].id, data.email, "verify_email");
+      userId = await createWithGeneratedVisibleName(async visibleName => {
+        const username = `student_${randomBytes(8).toString('hex')}`;
+        const result = await pool.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url,privacy_profile)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'college') RETURNING id`,
+          [data.email, username, name, firstName, lastName, student.branch, student.admissionYear, passwordHash, visibleName, `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(username)}`]);
+        return result.rows[0].id as string;
+      });
+    } catch (cause: any) {
+      if (cause?.code === '23505' && ['users_email_key', 'users_email_unique_idx'].includes(cause.constraint)) return error(reply, 409, 'ACCOUNT_CONFLICT', 'email');
+      if (cause?.message === 'VISIBLE_NAME_UNAVAILABLE') return reply.code(503).send({ error: { code: 'VISIBLE_NAME_UNAVAILABLE', message: 'Could not create a unique visible name. Please try again.' } });
+      throw cause;
+    }
+    try {
+      await sendChallenge(userId, data.email, 'verify_email');
       return reply.code(202).send({ pendingVerification: true, email: data.email });
-    } catch (e: any) { if(e instanceof EmailDeliveryError)return deliveryFailure(reply);if (e?.code === "23505") return error(reply, 409, "ACCOUNT_CONFLICT", "email"); throw e; }
+    } catch (cause) { if (cause instanceof EmailDeliveryError) return deliveryFailure(reply); throw cause; }
   });
   app.post("/api/auth/login", async (request, reply) => {
     const parsed = z.object({ email: z.string(), password: z.string() }).safeParse(request.body);
@@ -209,7 +223,12 @@ export function authRoutes(app: FastifyInstance) {
     if (!account) return error(reply, 401, "UNAUTHORIZED");
     const parsed = z.object({ name: nameRule, visibleName: visibleRule }).safeParse(request.body);
     if (!parsed.success) return error(reply, 400, "INVALID_FIELD", parsed.error.issues[0]?.path[0]?.toString() ?? "input");
-    const result = await pool.query(`UPDATE users SET name=$2,visible_name=$3 WHERE id=$1 RETURNING id,username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair`, [account.id, parsed.data.name, parsed.data.visibleName]);
-    return result.rows[0];
+    try {
+      const result = await pool.query(`UPDATE users SET name=$2,visible_name=$3 WHERE id=$1 RETURNING id,username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair`, [account.id, parsed.data.name, parsed.data.visibleName]);
+      return result.rows[0];
+    } catch (cause) {
+      if (isVisibleNameConflict(cause)) return reply.code(409).send({ error: { code: 'VISIBLE_NAME_TAKEN', message: 'Visible name is already in use.', field: 'visibleName' } });
+      throw cause;
+    }
   });
 }

@@ -24,7 +24,7 @@ async function latestCode(email) {
 test('email verification, recovery, rotation, revocation, and rate limiting', { timeout: 90000 }, async () => {
   const email = `test.flow${Date.now()}_it_2025@${domain}`;
   const password = 'PhaseOne-Initial-2026!';
-  const registered = await request('/auth/register', { email, password, name: 'Test Flow', visibleName: 'TestFlow' });
+  const registered = await request('/auth/register', { email, password });
   assert.equal(registered.status, 202);
   assert.equal(registered.json.pendingVerification, true);
   assert.equal((await request('/auth/login', { email, password })).status, 403);
@@ -61,7 +61,7 @@ test('email verification, recovery, rotation, revocation, and rate limiting', { 
 
 test('verification code stops working after five wrong attempts', { timeout: 30000 }, async () => {
   const email = `test.limit${Date.now()}_it_2025@${domain}`;
-  const registered = await request('/auth/register', { email, password: 'Attempt-Limit-2026!', name: 'Test Limit', visibleName: 'TestLimit' });
+  const registered = await request('/auth/register', { email, password: 'Attempt-Limit-2026!' });
   assert.equal(registered.status, 202);
   const correctCode = await latestCode(email);
   const wrongCode = correctCode === '000000' ? '111111' : '000000';

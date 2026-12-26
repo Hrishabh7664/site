@@ -4,6 +4,8 @@
 
 The database default for `privacy_profile` is `college`, and signup also writes that value explicitly for new accounts. This setting makes a verified student's visible name and public profile searchable to other authenticated, verified students. It does not opt the student into recommendation matching or real-name search. Existing privacy choices are not changed.
 
+New registrations receive a technology-and-animal visible name generated with cryptographic randomness. Migration `0017_visible_name_uniqueness.sql` rejects any new or changed visible name that matches another account, ignoring case. It leaves historical duplicate names unchanged. The profile editor lets students choose a different available visible name and returns `VISIBLE_NAME_TAKEN` for a collision.
+
 All profile routes require the existing active session. `GET /api/profile/me` returns the owner's email, real name, role, verification and legacy-approval flags, and profile fields. `PATCH /api/profile/me` accepts only `visibleName`, `division`, `bio`, `interests`, `skills`, `privacyProfile`, and `discoverByName`. Real name, email, branch, admission year, academic year, and role cannot be edited by the student.
 
 `GET /api/profile/:userId` returns public fields without email, real name, role, or auth data. Friends-only profiles are visible to accepted friends; private profiles remain owner-only. Blocked users cannot view each other's profiles. `GET /api/profile/search?q=` returns at most 20 minimal results; friends-only profiles appear only to friends, while private and blocked profiles are excluded. Search matches a real name only if `discoverByName` is true, and the real name is never returned in search results.

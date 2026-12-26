@@ -5,11 +5,11 @@ test('an existing pending signup can resume verification after a 409', async ({ 
   await page.route('**/api/auth/verification/resend', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Sign up' }).click();
+  await expect(page.getByLabel('Real name')).toHaveCount(0);
+  await expect(page.getByLabel('Visible name')).toHaveCount(0);
   await page.getByLabel('College email').fill('test.ui_it_2025@tsdcem.ac.in');
   await page.getByLabel('Password', { exact: true }).fill('Otp-Ui-2026!');
   await page.getByLabel('Confirm password').fill('Otp-Ui-2026!');
-  await page.getByLabel('Real name').fill('OTP UI');
-  await page.getByLabel('Visible name').fill('OtpUi');
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByRole('alert')).toContainText('already exists');
   await page.getByRole('button', { name: 'Continue email verification' }).click();
@@ -27,8 +27,6 @@ test('verification screen shows countdown, invalid and expired code errors', asy
   await page.getByLabel('College email').fill('test.ui_it_2025@tsdcem.ac.in');
   await page.getByLabel('Password', { exact: true }).fill('Otp-Ui-2026!');
   await page.getByLabel('Confirm password').fill('Otp-Ui-2026!');
-  await page.getByLabel('Real name').fill('OTP UI');
-  await page.getByLabel('Visible name').fill('OtpUi');
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByRole('button', { name: /Resend in \d+s/ })).toBeDisabled();
   await page.getByLabel('Six-digit code').fill('123456');
@@ -48,8 +46,6 @@ test('email delivery failure offers a resend and reports resend failures', async
   await page.getByLabel('College email').fill('test.ui_it_2025@tsdcem.ac.in');
   await page.getByLabel('Password', { exact: true }).fill('Otp-Ui-2026!');
   await page.getByLabel('Confirm password').fill('Otp-Ui-2026!');
-  await page.getByLabel('Real name').fill('OTP UI');
-  await page.getByLabel('Visible name').fill('OtpUi');
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByRole('alert')).toContainText('account was created');
   await page.getByRole('button', { name: 'Resend verification code' }).click();

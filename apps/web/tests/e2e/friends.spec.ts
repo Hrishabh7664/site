@@ -8,13 +8,13 @@ const password=reusable?(process.env.TEST_FRIEND_PASSWORD??'Browser-Friends-2026
 async function register(request:APIRequestContext,label:string){
   if(reusable){const mobile=test.info().project.name.includes('mobile');const email=(mobile?process.env[`TEST_FRIEND_EMAIL_${label}_MOBILE`]:undefined)??process.env[`TEST_FRIEND_EMAIL_${label}`]!;const response=await request.post('http://localhost:8080/api/auth/login',{data:{email,password}});expect(response.status()).toBe(200);const result=await response.json();return {email,visibleName:result.user.visibleName as string,id:result.user.id as string};}
   const email=`test.friend${Date.now()}${label.toLowerCase()}_it_2025@${domain}`;
-  const visibleName=`Friend${label}${Date.now().toString().slice(-5)}`;
-  const created=await request.post('http://localhost:8080/api/auth/register',{data:{email,password,name:`Friend ${label}`,visibleName}});
+  const created=await request.post('http://localhost:8080/api/auth/register',{data:{email,password}});
   expect(created.status()).toBe(202);
   const message=await request.get(`http://localhost:8025/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);
   expect(message.ok()).toBeTruthy();const code=/\b\d{6}\b/.exec(await message.text())?.[0];expect(code).toBeTruthy();
   const verified=await request.post('http://localhost:8080/api/auth/verification/confirm',{data:{email,code}});expect(verified.ok()).toBeTruthy();
-  return {email,visibleName,id:(await verified.json()).user.id as string};
+  const user=(await verified.json()).user as {id:string;visibleName:string};
+  return {email,visibleName:user.visibleName,id:user.id};
 }
 async function login(page:Page,email:string){await page.goto('/');await page.getByLabel('College email').fill(email);await page.getByLabel('Password',{exact:true}).fill(password);await page.getByRole('button',{name:'Log in',exact:true}).last().click();await expect(page).toHaveURL(/\/feed$/);}
 async function logout(page:Page){if(page.viewportSize()!.width<=650)await page.getByRole('button',{name:'More',exact:true}).click();await page.getByRole('button',{name:'Sign out'}).last().click();await expect(page).toHaveURL('http://localhost:8080/');}
