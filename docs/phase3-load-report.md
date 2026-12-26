@@ -1,0 +1,22 @@
+# Phase 3 measured game load
+
+Measured on 2026-12-26 with Docker Desktop on an AMD Ryzen 5 5600H (12 logical CPUs), 7.43 GiB host RAM. The test container reported no cgroup CPU or memory cap. Each test used one game server process, 40 simulated WebSocket clients per room, 10 inputs/second/client, and a four-second measurement window after connections settled. Clients and the server ran on the same Docker network. The benchmark is `apps/game-server/tests/load.mjs` and prints JSON for repeatable measurement. A run passes when all clients connect, all rooms remain active, reconnection succeeds, and missed ticks are at most 5% of ticks. These short runs do not establish sustained production capacity.
+
+| Game | Rooms | Clients connected | CPU, one-core % | RSS MiB | Event-loop p99 ms | Missed / ticks | Mean snapshot bytes | Measured outbound Mbps | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Slither | 1 | 40/40 | 32.3 | 115 | 29.2 | 0/152 | 8,438 | 39.0 | Pass |
+| Slither | 2 | 80/80 | 58.7 | 165 | 31.6 | 0/313 | 8,421 | 77.4 | Pass |
+| Slither | 3 | 120/120 | 77.7 | 191 | 52.2 | 2/464 | 8,367 | 115.6 | Pass |
+| Slither | 5 | 200/200 | 111.8 | 202 | 61.7 | 83/761 | 8,358 | 168.9 | Fail: missed ticks |
+| Slither | 10 | 400/400 | 116.0 | 234 | 99.7 | 1,062/1,374 | 6,784 | 187.4 | Fail: missed ticks |
+| Slither | 20 | 590/800 | — | — | — | — | — | — | Fail: connection setup |
+| Territory Trails | 1 | 40/40 | 15.5 | 110 | 18.2 | 0/102 | 6,054 | 15.6 | Pass |
+| Territory Trails | 5 | 200/200 | 37.5 | 129 | 32.4 | 3/535 | 5,982 | 77.2 | Pass |
+| Territory Trails | 10 | 400/400 | 71.9 | 200 | 61.9 | 17/1,163 | 5,914 | 153.2 | Pass |
+| Territory Trails | 20 | 800/800 | 110.8 | 229 | 166.2 | 561/2,314 | 5,901 | 250.6 | Fail: missed ticks |
+
+Two **simultaneous** three-room Slither test processes also passed: 240 clients total, each process with 120 connected clients, 3 missed ticks out of 474, about 83–85% of one CPU core, 178–180 MiB RSS, 8.35 KiB mean snapshots, and about 113 Mbps measured outbound each. This verifies multiple rooms in two processes on this machine, but the standalone harness uses a synthetic admission backend and does not benchmark the live Nginx/main-backend path.
+
+Slither's 30 Hz simulation has a 33.3 ms tick budget. The three-room run had a 0.64 ms p95 simulation step and 2.58 ms maximum step; its 52 ms p99 event-loop lag reflects serialization, sending and other work outside the simulation step. Territory Trails uses 20 Hz simulation and 10 Hz snapshots; Slither uses 15 Hz snapshots. The highest snapshot was about 20 KiB for Slither and 72 KiB for the initial full-grid Territory Trails admission. Slither packets carry compact, sampled trail coordinates while collision detection retains the full body server-side. Reported latency p95 was 1–5 ms in passing runs, but it reflects same-host timing and is not an internet latency measurement. Reconnection passed in the four-second runs. A longer Slither run ended its matches before the window completed, so no sustained-load result is claimed.
+
+The result pipeline was tested separately with a real PostgreSQL transaction that was rolled back after assertions; the benchmark's fake backend acknowledges results and does not measure database persistence throughput. Atomic allocation and two-owner routing have separate integration tests. The local `GAME_ROOM_CAPACITY` default is three; tune it per hardware and game mix after longer, geographically realistic tests. No 5-, 10-, or 20-room Slither capacity claim is supported by these measurements.

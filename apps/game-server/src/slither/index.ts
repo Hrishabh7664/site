@@ -15,7 +15,12 @@ export class SlitherSimulation implements Simulation {
   tick(dt:number){this.state=stepGame(this.state,this.inputs,dt);}
   snapshot(id:string){const me=this.state.snakes.find(s=>s.id===id);const head=me?.body[0];
     const nearby=(x:number,y:number)=>!head||Math.abs(x-head.x)<1200&&Math.abs(y-head.y)<900;
-    const snakes=this.state.snakes.filter(s=>s.id===id||nearby(s.body[0]?.x??0,s.body[0]?.y??0));
+    // Rendered trails need the head, a few evenly spaced points, and the tail.
+    // Collision still uses the full authoritative body in the simulation.
+    const snakes=this.state.snakes.filter(s=>s.id===id||nearby(s.body[0]?.x??0,s.body[0]?.y??0)).map(s=>{
+      const body=s.body.filter((_,index)=>index===0||index%4===0||index===s.body.length-1).flatMap(p=>[Math.round(p.x),Math.round(p.y)]);
+      return [s.id,s.displayName,s.color,body,Math.round(s.angle*1000)/1000,s.score,s.alive?1:0,s.boosting?1:0,Math.round(s.energy)] as const;
+    });
     const food=this.state.food.filter(f=>nearby(f.x,f.y));
     const previous=this.visibleFood.get(id),current=new Map(food.map(f=>[f.id,`${f.x}:${f.y}:${f.value}`]));this.visibleFood.set(id,current);
     const fullFood=!previous;

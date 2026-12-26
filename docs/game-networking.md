@@ -1,6 +1,6 @@
 # Arcade networking contract
 
-Current implementation status: four game transports and simulations, transactional match results, two routed game instances and match history are implemented locally. Gameplay browser tests and measured 40-player capacity remain pending.
+Current implementation status: four game transports and simulations, transactional match results, two routed game instances and match history are implemented locally. See [measured load results](phase3-load-report.md) for short 40-player-room tests and their limits.
 
 ## Ownership and admission
 
@@ -10,7 +10,7 @@ The local gateway routes `/game/local-1/socket.io/` and `/game/local-2/socket.io
 
 ## Events
 
-Game Socket.IO uses WebSocket transport only and `handshake.auth` of `{token,sessionId}`. Clients send `game:input` with increasing `seq`; Slither uses `angle` in radians and `boost`. Inputs over 45 per second, stale sequences, non-finite angles and out of range movement are rejected. The server sends `game:snapshot` at 15 Hz with nearby snakes, a food delta, rank, alive count and a five-player leaderboard. The first snapshot after connection contains all nearby food; later snapshots carry changed food and removed IDs. `game:ended` carries a server computed result.
+Game Socket.IO uses WebSocket transport only and `handshake.auth` of `{token,sessionId}`. Clients send `game:input` with increasing `seq`; Slither uses `angle` in radians and `boost`. Inputs over 45 per second, stale sequences, non-finite angles and out of range movement are rejected. The server sends `game:snapshot` at 15 Hz with nearby snakes, a food delta, rank, alive count and a five-player leaderboard. Snake bodies use compact coordinate arrays with sampled render points; collision uses the full server-side trail. The first snapshot after connection contains all nearby food; later snapshots carry changed food and removed IDs. `game:ended` carries a server computed result.
 
 Slither ticks at 30 Hz independent of browser rendering. Food, movement, growth, collision and scores are computed on the game server. The browser still runs a separate practice simulation without multiplayer results. Per-room metrics track ticks, missed ticks, maximum tick duration, rejected inputs and snapshot bytes.
 
@@ -24,4 +24,4 @@ Campus Tanks ticks at 30 Hz and sends 20 Hz snapshots. The server caps movement 
 
 `POST /api/internal/game/result` accepts only the shared internal secret and the match's assigned server ID. The main backend validates the game, roster, ranking and timestamps, then updates match and participant rows in one PostgreSQL transaction. Duplicate identical results are idempotent; conflicting results are rejected. Clients cannot submit results through `/api/session/result`. Failed internal submissions stay in Redis for retry. `GET /api/matches` returns only the requesting student's match history. Friend and group invitations reuse the authenticated messaging service's `game_invite` messages, with a join link that uses the room code.
 
-Browser gameplay tests, restart regression and load benchmarks remain scheduled in [the Phase 3 plan](phase3-arcade.md). Mini Militia style gameplay remains Coming Soon. The gateway routes the two named local instances; adding public routes for further instances requires gateway configuration.
+Desktop/mobile signed-out browser smoke tests and service restart checks passed. Authenticated gameplay browser tests, sustained load and internet latency measurements remain open in [the Phase 3 status](phase3-arcade.md). Mini Militia style gameplay remains Coming Soon. The gateway routes the two named local instances; adding public routes for further instances requires gateway configuration. `/metrics` is for internal observation and is not routed through the public gateway.

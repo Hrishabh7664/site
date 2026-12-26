@@ -14,7 +14,10 @@ test('40 player simulation owns movement, scores and per-player food deltas',()=
   const next=sim.snapshot(players[0].id);
   assert.equal(next.tick,1);
   assert.equal(next.fullFood,false);
-  assert.equal(next.snakes.some(s=>s.id===players[0].id),true);
+  assert.equal(next.snakes.some(s=>s[0]===players[0].id),true);
+  const trail=next.snakes.find(s=>s[0]===players[0].id)[3];
+  assert.equal(trail.length%2,0);
+  assert.ok(trail.length<=24,'render trail is sampled while the authoritative body stays full length');
   assert.ok(next.food.length<=first.food.length);
   assert.equal(sim.result().length,40);
 });

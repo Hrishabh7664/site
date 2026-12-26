@@ -2,7 +2,7 @@
 
 ## Current phase and acceptance gate
 
-**Current phase:** Phase 3 arcade on `feat/phase2-social`. Phase 2 social and unified authentication remain in place. Four game simulations and clients, server-only result persistence, two routed game instances and match history are implemented locally. Browser gameplay, restart regression and measured load gates remain open. See [Phase 3 plan](docs/phase3-arcade.md) and [ADR-006](docs/adr/006-authoritative-arcade.md).
+**Current phase:** Phase 3 arcade on `feat/phase2-social`. Phase 2 social and unified authentication remain in place. Four game simulations and clients, server-only result persistence, two routed game instances and match history are implemented locally. Short load tests and desktop/mobile signed-out smoke tests pass; authenticated browser gameplay and sustained load remain open. See [Phase 3 status](docs/phase3-arcade.md), [measured load report](docs/phase3-load-report.md) and [ADR-006](docs/adr/006-authoritative-arcade.md).
 
 ## Ordered work
 

@@ -1,13 +1,9 @@
-# Phase 3 arcade implementation plan
+# Phase 3 arcade status
 
-Status: implementation in progress. The dedicated server foundation was committed as `2c4901d`; authoritative Slither as `65ba926`; Territory Trails as `983ca31`; Campus Chess as `03150b7`; Campus Tanks as `8973587`. Transactional results, invitations, history and two-instance routing are implemented but not yet committed as a milestone. Browser gameplay verification, restart regression and 40-client load testing remain open. Targets below require measured validation.
+The seven implementation milestones are in place on `feat/phase2-social`: dedicated server `2c4901d`, Slither `65ba926`, Territory Trails `983ca31`, Chess `03150b7`, Tanks `8973587`, and trusted results/two-instance routing `1189b83`. Load instrumentation and capacity tuning are the final milestone. No Phase 4 work is included.
 
-1. Shared foundation: independent game server, signed identity handoff, atomic room allocation, owner leases, capacity and routing, Socket.IO game contract, tests and Compose health checks.
-2. Slither: migrate the existing renderer and gameplay to server simulation, input validation, 30 Hz ticks, bounded snapshots, score and end state.
-3. Paper.io style territory: typed grid, authoritative capture/collision, changed cell snapshots, original visuals.
-4. Chess: server validated legal moves, clocks, results and reconnection.
-5. Tanks: original maps and assets, authoritative movement and projectiles, team and solo scoring.
-6. Results and coordination: transactional match records, internal authentication and idempotency, history, invitations, server draining and failure cleanup.
-7. Benchmarks: 40 clients per room, then 5, 10 and if hardware permits 20 rooms. Record hardware, CPU, RAM, event loop lag, tick times, missed ticks, snapshot bytes, bandwidth, latency, reconnect and persistence.
+The main backend owns identity, social APIs, and permanent match records. Two local game server processes own in-memory simulations and use Redis for atomic room allocation and owner discovery. The browser uses the existing student session. A crashed game server interrupts its matches; it does not recover simulation state. Mini Militia style gameplay is Coming Soon.
 
-The main backend continues to own student identity, profile and social APIs. No database volume reset is required. See [ADR-006](adr/006-authoritative-arcade.md) for the networking decision. A failed owner interrupts active matches until recovery is designed and tested.
+See [the networking contract](game-networking.md), [architecture decision](adr/006-authoritative-arcade.md), and [measured load report](phase3-load-report.md). The local default is three rooms per game server process because five 40-player Slither rooms in one process missed too many ticks on the tested machine. This is a conservative local setting, not a production capacity guarantee.
+
+Automated simulation, network admission, allocation and transactional persistence tests pass. Desktop/mobile browser smoke tests cover the signed-out arcade gate and Slither landing. End-to-end authenticated browser gameplay, sustained match load, and real internet latency remain validation gaps.

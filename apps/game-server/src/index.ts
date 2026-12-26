@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import { Server } from "socket.io";
@@ -13,7 +14,7 @@ const id=process.env.GAME_SERVER_ID??randomUUID();
 const bootId=randomUUID();
 const socketPath=process.env.GAME_SOCKET_PATH??`/game/${id}/socket.io`;
 const port=Number(process.env.PORT??3100);
-const capacity=Number(process.env.GAME_ROOM_CAPACITY??20);
+const capacity=Number(process.env.GAME_ROOM_CAPACITY??3);
 const backend=process.env.BACKEND_INTERNAL_URL??"http://server:3000";
 const secret=process.env.GAME_INTERNAL_SECRET;
 if(!secret||secret.length<32)throw new Error("GAME_INTERNAL_SECRET must contain at least 32 characters");
@@ -22,9 +23,11 @@ if(!/^[a-z0-9-]{1,30}$/.test(id))throw new Error("GAME_SERVER_ID must be a short
 const redis=new Redis(process.env.REDIS_URL??"redis://redis:6379");
 const rooms=new Map<string,RoomRuntime>();
 let draining=false;
+const loopDelay=monitorEventLoopDelay({resolution:10});loopDelay.enable();
 type PendingResult={serverId:string;result:{sessionId:string;gameId:string;roomCode:string;startedAt:string;endedAt:string;status:"completed";players:Array<{userId:string;score:number;rank:number;winner:boolean}>}};
 async function deliverResult(pending:PendingResult){try{const response=await fetch(`${backend}/api/internal/game/result`,{method:"POST",headers:{"content-type":"application/json","x-game-internal-secret":secret!,"x-game-server-id":pending.serverId},body:JSON.stringify(pending.result),signal:AbortSignal.timeout(5000)});if(!response.ok)return false;await redis.del(`game:pending-result:${pending.result.sessionId}`);return true;}catch{return false;}}
-const http=createServer((req,res)=>{if(req.url==="/health"){res.writeHead(redis.status==="ready"?200:503,{"content-type":"application/json"});res.end(JSON.stringify({ok:redis.status==="ready",id,rooms:rooms.size,capacity,draining}));return;}res.writeHead(404);res.end();});
+const http=createServer((req,res)=>{if(req.url==="/health"){res.writeHead(redis.status==="ready"?200:503,{"content-type":"application/json"});res.end(JSON.stringify({ok:redis.status==="ready",id,rooms:rooms.size,capacity,draining}));return;}
+  if(req.url==="/metrics"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({id,rooms:rooms.size,rssBytes:process.memoryUsage().rss,cpuMicroseconds:process.cpuUsage(),eventLoopLagP99Ms:loopDelay.percentile(99)/1e6,eventLoopUtilization:performance.eventLoopUtilization().utilization,roomMetrics:[...rooms].map(([sessionId,room])=>({sessionId,players:room.connected.size,...room.metrics,tickP95Ms:room.tickP95()}))}));return;}res.writeHead(404);res.end();});
 const io=new Server(http,{path:socketPath,transports:["websocket"],maxHttpBufferSize:2048,pingInterval:15000,pingTimeout:10000});
 type Admission={userId:string;handoff:Handoff};
 io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token,sessionId=socket.handshake.auth?.sessionId;
