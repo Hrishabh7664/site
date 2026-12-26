@@ -44,7 +44,7 @@ test('community seeds, membership, permissions, and signup auto-join', { timeout
   assert.equal(registered.status, 202);
   const message = await fetch(`${mailpit}/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);
   assert.equal(message.status, 200);
-  const code = /\b\d{8}\b/.exec(await message.text())?.[0]; assert.ok(code);
+  const code = /\b\d{6}\b/.exec(await message.text())?.[0]; assert.ok(code);
   const verified = await call('/auth/verification/confirm', 'POST', { email, code });
   assert.equal(verified.status, 200);
   const memberships = await call('/communities', 'GET', undefined, verified.data.token);

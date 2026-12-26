@@ -14,12 +14,12 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await page.getByLabel('Real name').fill('Browser Probe');
   await page.getByLabel('Visible name').fill('BrowserProbe');
   await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page.getByLabel('Eight-digit code')).toBeVisible();
+  await expect(page.getByLabel('Six-digit code')).toBeVisible();
   const message = await request.get(`http://localhost:8025/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);
   expect(message.ok()).toBeTruthy();
-  const code = /\b\d{8}\b/.exec(await message.text())?.[0];
+  const code = /\b\d{6}\b/.exec(await message.text())?.[0];
   expect(code).toBeTruthy();
-  await page.getByLabel('Eight-digit code').fill(code!);
+  await page.getByLabel('Six-digit code').fill(code!);
   await page.getByRole('button', { name: 'Verify email' }).click();
   await expect(page).toHaveURL(/\/feed$/);
   const postText = `Browser campus post ${Date.now()}`;

@@ -7,7 +7,7 @@ if(!domain)throw Error('TEST_COLLEGE_DOMAIN is required');
 async function call(path,method='GET',body,token){const response=await fetch(`${base}/api${path}`,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,data:await response.json()};}
 async function register(label){const email=`test.message${Date.now()}${label.toLowerCase()}_it_2025@${domain}`;
   assert.equal((await call('/auth/register','POST',{email,password:'Message-Test-2026!',name:`Message ${label}`,visibleName:`Msg${label}${Date.now().toString().slice(-5)}`})).status,202);
-  const mail=await fetch(`${mailpit}/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);assert.equal(mail.status,200);const code=/\b\d{8}\b/.exec(await mail.text())?.[0];assert.ok(code);
+  const mail=await fetch(`${mailpit}/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);assert.equal(mail.status,200);const code=/\b\d{6}\b/.exec(await mail.text())?.[0];assert.ok(code);
   const result=await call('/auth/verification/confirm','POST',{email,code});assert.equal(result.status,200);return {id:result.data.user.id,token:result.data.token};}
 async function account(label){const email=process.env[`TEST_MESSAGE_EMAIL_${label}`],password=process.env.TEST_MESSAGE_PASSWORD;
   if(!email||!password)return register(label);

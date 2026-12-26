@@ -21,7 +21,8 @@ import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
 import { createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
 
-const app=Fastify({logger:true});
+// The only public ingress is one Nginx hop; use the client IP it appends for auth limits.
+const app=Fastify({logger:true,trustProxy:(_address,hop)=>hop===0});
 const port=Number(process.env.PORT??3000); const secret=jwtSecret;
 await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
 const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);setNotificationIO(io);

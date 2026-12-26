@@ -16,5 +16,4 @@ if (production && (jwtSecret.length < 32 || jwtSecret === "development-only-chan
 if (production && challengeSecret.length < 32) {
   throw new Error("AUTH_CHALLENGE_SECRET must be at least 32 characters in production");
 }
-if (production && !process.env.SMTP_HOST) throw new Error("SMTP_HOST must be configured in production");
-if (production && !process.env.MAIL_FROM) throw new Error("MAIL_FROM must be configured in production");
+if (production && process.env.EMAIL_PROVIDER !== 'smtp') throw new Error('EMAIL_PROVIDER must be smtp in production');

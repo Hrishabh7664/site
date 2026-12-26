@@ -7,6 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "migrate": "node dist/db/migrate.js",
+    "email:verify": "node dist/scripts/verifyMailer.js",
     "test:integration": "node --test tests/*.integration.test.mjs",
     "start": "node dist/index.js"
   },

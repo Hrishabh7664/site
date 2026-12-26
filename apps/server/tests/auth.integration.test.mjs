@@ -16,8 +16,8 @@ async function request(path, body, token, cookie) {
 async function latestCode(email) {
   const response = await fetch(`${mailpit}/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);
   assert.equal(response.status, 200, 'verification mail delivered');
-  const code = /\b\d{8}\b/.exec(await response.text())?.[0];
-  assert.ok(code, 'mail contains an eight-digit code');
+  const code = /\b\d{6}\b/.exec(await response.text())?.[0];
+  assert.ok(code, 'mail contains an six-digit code');
   return code;
 }
 
@@ -29,7 +29,7 @@ test('email verification, recovery, rotation, revocation, and rate limiting', { 
   assert.equal(registered.json.pendingVerification, true);
   assert.equal((await request('/auth/login', { email, password })).status, 403);
   const code = await latestCode(email);
-  assert.equal((await request('/auth/verification/confirm', { email, code: '00000000' })).status, 400);
+  assert.equal((await request('/auth/verification/confirm', { email, code: code === '000000' ? '111111' : '000000' })).status, 400);
   const verified = await request('/auth/verification/confirm', { email, code });
   assert.equal(verified.status, 200);
   assert.ok(verified.json.token);
@@ -64,7 +64,7 @@ test('verification code stops working after five wrong attempts', { timeout: 300
   const registered = await request('/auth/register', { email, password: 'Attempt-Limit-2026!', name: 'Test Limit', visibleName: 'TestLimit' });
   assert.equal(registered.status, 202);
   const correctCode = await latestCode(email);
-  const wrongCode = correctCode === '00000000' ? '11111111' : '00000000';
+  const wrongCode = correctCode === '000000' ? '111111' : '000000';
   for (let index = 0; index < 5; index++) {
     assert.equal((await request('/auth/verification/confirm', { email, code: wrongCode })).status, 400);
   }

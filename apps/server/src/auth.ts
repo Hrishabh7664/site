@@ -6,6 +6,7 @@ import type { PoolClient } from "pg";
 import { pool, redis } from "./db/clients.js";
 import { challengeSecret, collegeDomains, jwtSecret } from "./config.js";
 import { mailer } from "./services/mailer.js";
+import { otpEmail } from './services/otpEmail.js';
 import { autoJoinDefaults } from "./services/communityService.js";
 
 export const branches = ["it", "ce", "extc", "mech", "civil", "electrical", "aids", "ecs"] as const;
@@ -28,31 +29,42 @@ type Purpose = "verify_email" | "recover_password";
 const challengeHash = (userId: string, purpose: Purpose, code: string) => createHmac("sha256", challengeSecret || jwtSecret).update(`${userId}:${purpose}:${code}`).digest("hex");
 const throttleKey = (value: string) => createHash("sha256").update(value).digest("hex");
 async function limited(request: FastifyRequest, reply: FastifyReply, action: string, identity: string, max: number, seconds: number) {
-  const key = `auth:rate:${action}:${throttleKey(`${request.ip}:${identity}`)}`;
-  const count = await redis.incr(key);
-  if (count === 1) await redis.expire(key, seconds);
-  if (count > max) { reply.code(429).send({ error: { code: "RATE_LIMITED", message: "Please wait before trying again." } }); return true; }
+  const limits=identity==='ip'?[{key:`auth:rate:${action}:ip:${throttleKey(request.ip)}`,max}]:[
+    {key:`auth:rate:${action}:ip:${throttleKey(request.ip)}`,max:Math.max(max*10,60)},
+    {key:`auth:rate:${action}:account:${throttleKey(identity)}`,max}
+  ];
+  let exceeded=false;
+  for(const limit of limits){const count=await redis.incr(limit.key);if(count===1)await redis.expire(limit.key,seconds);if(count>limit.max)exceeded=true;}
+  if (exceeded) { reply.code(429).send({ error: { code: "RATE_LIMITED", message: "Please wait before trying again." } }); return true; }
   return false;
 }
+class EmailDeliveryError extends Error{constructor(){super('EMAIL_DELIVERY_FAILED');}}
+function deliveryFailure(reply:FastifyReply){return reply.code(503).send({error:{code:'EMAIL_DELIVERY_FAILED',message:'The email service could not send a code. Please try again.'}});}
 async function sendChallenge(userId: string, email: string, purpose: Purpose): Promise<"sent" | "cooldown"> {
-  const recent = await pool.query("SELECT 1 FROM auth_challenges WHERE user_id=$1 AND purpose=$2 AND created_at>now()-interval '60 seconds' LIMIT 1", [userId, purpose]);
-  if (recent.rowCount) return "cooldown";
-  const code = String(randomInt(10000000, 100000000));
-  await pool.query("INSERT INTO auth_challenges(user_id,purpose,code_hash,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes')", [userId, purpose, challengeHash(userId, purpose, code)]);
-  await mailer.send(email, purpose === "verify_email" ? "Verify your CampusVerse email" : "Reset your CampusVerse password", `Your CampusVerse code is ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`);
-  return "sent";
+  const client=await pool.connect();try{
+    await client.query('BEGIN');await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[userId]);
+    const recent=await client.query("SELECT 1 FROM auth_challenges WHERE user_id=$1 AND purpose=$2 AND created_at>now()-interval '60 seconds' LIMIT 1",[userId,purpose]);
+    if(recent.rowCount){await client.query('ROLLBACK');return 'cooldown';}
+    const code=String(randomInt(0,1000000)).padStart(6,'0');
+    const created=await client.query("INSERT INTO auth_challenges(user_id,purpose,code_hash,expires_at) VALUES($1,$2,$3,now()+interval '5 minutes') RETURNING id",[userId,purpose,challengeHash(userId,purpose,code)]);
+    const message=otpEmail(purpose,code);
+    try{await mailer.send(email,message.subject,message.text,message.html);}catch{throw new EmailDeliveryError();}
+    await client.query('UPDATE auth_challenges SET consumed_at=now() WHERE user_id=$1 AND purpose=$2 AND id<>$3 AND consumed_at IS NULL',[userId,purpose,created.rows[0].id]);
+    await client.query('COMMIT');return 'sent';
+  }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
 }
-async function consumeChallenge(userId: string, purpose: Purpose, code: string, client: PoolClient) {
+async function consumeChallenge(userId: string, purpose: Purpose, code: string, client: PoolClient):Promise<'valid'|'invalid'|'expired'> {
   const found = await client.query("SELECT id,code_hash,expires_at,attempts FROM auth_challenges WHERE user_id=$1 AND purpose=$2 AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1 FOR UPDATE", [userId, purpose]);
   const row = found.rows[0];
-  if (!row || row.attempts >= 5 || new Date(row.expires_at).getTime() <= Date.now()) return false;
+  if (!row || row.attempts >= 5) return 'invalid';
+  if(new Date(row.expires_at).getTime()<=Date.now())return 'expired';
   const expected = Buffer.from(row.code_hash, "hex"), actual = Buffer.from(challengeHash(userId, purpose, code), "hex");
   if (!timingSafeEqual(expected, actual)) {
     await client.query("UPDATE auth_challenges SET attempts=attempts+1 WHERE id=$1", [row.id]);
-    return false;
+    return 'invalid';
   }
   await client.query("UPDATE auth_challenges SET consumed_at=now() WHERE id=$1", [row.id]);
-  return true;
+  return 'valid';
 }
 
 async function issue(app: FastifyInstance, reply: FastifyReply, account: Account, family = randomUUID(), client?: PoolClient) {
@@ -88,7 +100,7 @@ export function authRoutes(app: FastifyInstance) {
         [data.email, username, data.name, student.firstName, student.lastName, student.branch, student.admissionYear, await digest(data.password), data.visibleName, `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(username)}`]);
       await sendChallenge(result.rows[0].id, data.email, "verify_email");
       return reply.code(202).send({ pendingVerification: true, email: data.email });
-    } catch (e: any) { if (e?.code === "23505") return error(reply, 409, "ACCOUNT_CONFLICT", "email"); throw e; }
+    } catch (e: any) { if(e instanceof EmailDeliveryError)return deliveryFailure(reply);if (e?.code === "23505") return error(reply, 409, "ACCOUNT_CONFLICT", "email"); throw e; }
   });
   app.post("/api/auth/login", async (request, reply) => {
     const parsed = z.object({ email: z.string(), password: z.string() }).safeParse(request.body);
@@ -108,11 +120,12 @@ export function authRoutes(app: FastifyInstance) {
     const found = await pool.query("SELECT id,email_verified_at,access_approved_at FROM users WHERE email=$1", [parsed.data.email]);
     const user = found.rows[0];
     if (!user || user.email_verified_at || user.access_approved_at) return { ok: true };
-    if (await sendChallenge(user.id, parsed.data.email, "verify_email") === "cooldown") return error(reply, 429, "RESEND_COOLDOWN");
+    try{if (await sendChallenge(user.id, parsed.data.email, "verify_email") === "cooldown") return error(reply, 429, "RESEND_COOLDOWN");}
+    catch(cause){if(cause instanceof EmailDeliveryError)return deliveryFailure(reply);throw cause;}
     return { ok: true };
   });
   app.post("/api/auth/verification/confirm", async (request, reply) => {
-    const parsed = z.object({ email: z.string(), code: z.string().regex(/^\d{8}$/) }).safeParse(request.body);
+    const parsed = z.object({ email: z.string(), code: z.string().regex(/^\d{6}$/) }).safeParse(request.body);
     if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_FIELD", "code");
     if (await limited(request, reply, "verify", parsed.data.email, 12, 900)) return;
     const client = await pool.connect();
@@ -120,9 +133,10 @@ export function authRoutes(app: FastifyInstance) {
       await client.query("BEGIN");
       const found = await client.query("SELECT id,branch,admission_year FROM users WHERE email=$1 FOR UPDATE", [parsed.data.email]);
       const user = found.rows[0];
-      if (!user || !await consumeChallenge(user.id, "verify_email", parsed.data.code, client)) {
+      const outcome=user?await consumeChallenge(user.id,'verify_email',parsed.data.code,client):'invalid';
+      if(outcome!=='valid'){
         await client.query("COMMIT");
-        return error(reply, 400, "INVALID_OR_EXPIRED_CODE");
+        return error(reply,400,outcome==='expired'?'CODE_EXPIRED':'INVALID_OR_EXPIRED_CODE');
       }
       await client.query("UPDATE users SET email_verified_at=now() WHERE id=$1", [user.id]);
       await autoJoinDefaults(user.id, user.branch, user.admission_year, client);
@@ -138,11 +152,12 @@ export function authRoutes(app: FastifyInstance) {
     if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
     if (await limited(request, reply, "recover", parsed.data.email, 5, 3600)) return;
     const found = await pool.query("SELECT id FROM users WHERE email=$1", [parsed.data.email]);
-    if (found.rows[0]) await sendChallenge(found.rows[0].id, parsed.data.email, "recover_password");
+    if(found.rows[0])try{await sendChallenge(found.rows[0].id,parsed.data.email,'recover_password');}
+    catch(cause){if(cause instanceof EmailDeliveryError)return deliveryFailure(reply);throw cause;}
     return { ok: true };
   });
   app.post("/api/auth/recovery/complete", async (request, reply) => {
-    const parsed = z.object({ email: z.string(), code: z.string().regex(/^\d{8}$/), password: passwordRule }).safeParse(request.body);
+    const parsed = z.object({ email: z.string(), code: z.string().regex(/^\d{6}$/), password: passwordRule }).safeParse(request.body);
     if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_FIELD", parsed.success ? "email" : parsed.error.issues[0]?.path[0]?.toString());
     if (await limited(request, reply, "reset", parsed.data.email, 12, 900)) return;
     const client = await pool.connect();
@@ -150,7 +165,8 @@ export function authRoutes(app: FastifyInstance) {
       await client.query("BEGIN");
       const found = await client.query("SELECT id FROM users WHERE email=$1 FOR UPDATE", [parsed.data.email]);
       const user = found.rows[0];
-      if (!user || !await consumeChallenge(user.id, "recover_password", parsed.data.code, client)) {
+      const outcome=user?await consumeChallenge(user.id,'recover_password',parsed.data.code,client):'invalid';
+      if(outcome!=='valid'){
         await client.query("COMMIT");
         return error(reply, 400, "INVALID_OR_EXPIRED_CODE");
       }

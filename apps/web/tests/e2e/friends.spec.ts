@@ -12,7 +12,7 @@ async function register(request:APIRequestContext,label:string){
   const created=await request.post('http://localhost:8080/api/auth/register',{data:{email,password,name:`Friend ${label}`,visibleName}});
   expect(created.status()).toBe(202);
   const message=await request.get(`http://localhost:8025/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);
-  expect(message.ok()).toBeTruthy();const code=/\b\d{8}\b/.exec(await message.text())?.[0];expect(code).toBeTruthy();
+  expect(message.ok()).toBeTruthy();const code=/\b\d{6}\b/.exec(await message.text())?.[0];expect(code).toBeTruthy();
   const verified=await request.post('http://localhost:8080/api/auth/verification/confirm',{data:{email,code}});expect(verified.ok()).toBeTruthy();
   return {email,visibleName,id:(await verified.json()).user.id as string};
 }

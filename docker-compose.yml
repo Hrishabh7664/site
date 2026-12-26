@@ -43,11 +43,14 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       COLLEGE_EMAIL_DOMAINS: ${COLLEGE_EMAIL_DOMAINS}
       AUTH_CHALLENGE_SECRET: ${AUTH_CHALLENGE_SECRET:-local-challenge-secret-change-me}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mailpit}
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_SECURE: ${SMTP_SECURE:-false}
       SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       MAIL_FROM: ${MAIL_FROM:-CampusVerse <no-reply@local.test>}
       MEDIA_STORAGE_DIR: /app/uploads
       MEDIA_STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:-local}

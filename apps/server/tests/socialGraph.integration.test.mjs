@@ -10,7 +10,7 @@ async function create(label){
   const email=`test.graph${Date.now()}${label.toLowerCase()}_it_2025@${domain}`,password='Graph-Test-2026!';
   const registered=await call('/auth/register','POST',{email,password,name:`Graph ${label}`,visibleName:`Graph${label}${Date.now().toString().slice(-5)}`});assert.equal(registered.status,202);
   const message=await fetch(`${mailpit}/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);assert.equal(message.status,200);
-  const code=/\b\d{8}\b/.exec(await message.text())?.[0];assert.ok(code);
+  const code=/\b\d{6}\b/.exec(await message.text())?.[0];assert.ok(code);
   const verified=await call('/auth/verification/confirm','POST',{email,code});assert.equal(verified.status,200);
   return {id:verified.data.user.id,token:verified.data.token,visibleName:verified.data.user.visibleName};
 }
