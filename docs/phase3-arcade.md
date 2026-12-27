@@ -6,4 +6,4 @@ The main backend owns identity, social APIs, and permanent match records. Two lo
 
 See [the networking contract](game-networking.md), [architecture decision](adr/006-authoritative-arcade.md), and [measured load report](phase3-load-report.md). The local default is three rooms per game server process because five 40-player Slither rooms in one process missed too many ticks on the tested machine. This is a conservative local setting, not a production capacity guarantee.
 
-Automated simulation, network admission, allocation and transactional persistence tests pass. Desktop/mobile browser smoke tests cover the signed-out arcade gate and Slither landing. End-to-end authenticated browser gameplay, sustained match load, and real internet latency remain validation gaps.
+Automated simulation, network admission, allocation and transactional persistence tests pass. Desktop/mobile browser tests cover the signed-out arcade gate, Slither landing, and all four client launches from a fixture-backed lobby. Those launch tests mock identity and room APIs; end-to-end authenticated browser gameplay, sustained match load, and real internet latency remain validation gaps.
