@@ -17,6 +17,8 @@
 | Campus Tech Hub | Implemented locally with projects, teams, resources, mentorship, events, announcements, membership and scoped admin tests | `apps/server/migrations/0014_tech_hub.sql`, `apps/server/src/techHub.ts`, `apps/server/tests/techHub.integration.test.mjs`, `apps/web/tests/e2e/techHub.spec.ts` |
 | Notifications | Implemented locally with persistent inbox, live count, preferences, and desktop/mobile browser tests | `apps/server/migrations/0015_notifications.sql`, `apps/server/src/notifications.ts`, `apps/server/tests/notifications.integration.test.mjs`, `apps/web/tests/e2e/notifications.spec.ts` |
 | Social frontend integration | Route chunks, feed cache and infinite loading, optimistic feed actions, loading skeleton, error boundary, and live sidebar counts implemented locally | `apps/web/src/App.tsx`, `apps/web/src/components/feed/FeedPage.tsx`, `docs/frontend.md` |
-| Tournaments and result persistence | Not implemented | `/api/session/result` returns 501 |
+| Arcade presence and game layouts | Unique student and match presence implemented locally; Slither and Territory Trails layouts tested at desktop, portrait and landscape sizes with fixture handoffs | `apps/server/src/services/presence.ts`, `apps/server/tests/presenceSockets.integration.test.mjs`, `apps/web/tests/e2e/arcadeLaunch.spec.ts` |
+| Tournaments | Not implemented | No tournament routes or schema |
+| Match result persistence | Server-authoritative, transactional implementation; authenticated live browser gameplay remains unverified | `apps/server/src/gameResults.ts`, `docs/game-networking.md` |
 
 Signup, email verification, profile editing, student search, communities, campus posts, comments, local PDF attachments, friend requests, friends-only profiles, and blocking are covered by desktop and mobile Playwright tests against local Docker Compose and Mailpit. Live production email delivery remains unverified.

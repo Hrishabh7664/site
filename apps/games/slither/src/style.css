@@ -6,3 +6,5 @@
 .canvas-vignette,.top-left-hud,.top-right-hud,.leaderboard,.practice-tag,.winner-toast{pointer-events:none}
 
 .leave-corner{position:absolute;z-index:8;left:12px;bottom:12px;border:1px solid #ffffff45;border-radius:5px;background:#080d18a8;color:#e4edf8;padding:9px 11px;font:8px var(--mono);letter-spacing:.8px;backdrop-filter:blur(8px);opacity:.72;transition:opacity .15s ease}.leave-corner:hover,.leave-corner:focus-visible{opacity:1;background:#111a2acc}.leave-corner span{margin-left:8px;color:var(--pink);font-size:12px}
+@media(max-width:680px),(max-height:500px){.arena{height:100dvh;min-height:0;overflow:hidden}.arena-main{flex:1;min-height:0;padding:7px}.canvas-wrap{height:100%;min-height:0;max-height:none}.arena-top{flex:none}.arena-footer{flex:none}.leaderboard{display:none}.leave-corner{min-height:44px;min-width:70px;opacity:1;background:#101a29ee}}
+@media(max-height:500px){.arena-top{height:48px}.arena-footer{display:none}.arena-main{padding:5px}.top-left-hud,.top-right-hud{top:5px}.leave-corner{bottom:6px;left:6px}}

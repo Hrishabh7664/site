@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { redis } from "../db/clients.js";
 import games from "../registry/games.json" with { type: "json" };
 import { recordMatchStart } from "../gameResults.js";
+import { aggregatePresence, type PresenceRoom } from './presence.js';
 
 export type PlayerSummary = { id: string; username: string; displayName: string; avatarUrl: string; flair: string | null };
 export type RoomPlayer = PlayerSummary & { isHost: boolean; ready: boolean };
@@ -47,4 +48,18 @@ export async function startRoom(code:string,userId:string):Promise<Handoff> { co
  try{await recordMatchStart(handoff);await redis.set(`game:handoff:${sessionId}`,JSON.stringify(handoff),"EX",lifetime);}catch(error){await redis.multi().del(`game:session:${sessionId}:owner`,`game:handoff:${sessionId}`,key(room.code),`${key(room.code)}:members`).zrem(`gameserver:instance:${serverId}:rooms`,sessionId).exec();io?.to(`room:${room.code}`).emit("room:closed",{code:room.code,reason:"start_failed"});throw error;}
  io?.to(`room:${room.code}`).emit("room:state",latest);io?.to(`room:${room.code}`).emit("match:starting",handoff);return handoff; }
 export async function quickMatch(user:PlayerSummary,gameId:string) { const codes=await redis.smembers(`quickmatch:${gameId}`); const candidates:Room[]=[]; for(const c of codes){const r=await getRoom(c); if(r&&r.status==="waiting"&&r.players.length<r.maxPlayers)candidates.push(r); else await redis.srem(`quickmatch:${gameId}`,c);} candidates.sort((a,b)=>a.createdAt-b.createdAt); for(const candidate of candidates){try{const room=await joinRoom(candidate.code,user);return {room:summary(room),joined:room};}catch(error){if(!["ROOM_FULL","ROOM_STARTED","ROOM_NOT_FOUND"].includes((error as Error).message))throw error;}} const game=games.find(g=>g.id===gameId); if(!game||game.status!=="active")throw new Error("GAME_UNAVAILABLE"); const room=await createRoom(user,{gameId,map:game.maps[0]??"Default",mode:game.modes[0]??"standard",visibility:"public",maxPlayers:game.maxPlayers}); return {room:summary(room),joined:room}; }
-export async function presenceSnapshot() { const ids=await redis.smembers("presence:users"); const onlineByGame:Record<string,number>={}; const seen=new Set<string>(); let activeMatches=0; for(const id of ids){const code=await redis.get(`userRoom:${id}`); if(!code||seen.has(code))continue; seen.add(code); const room=await getRoom(code); if(room){onlineByGame[room.gameId]=(onlineByGame[room.gameId]??0)+room.players.length; if(room.status==="starting")activeMatches++;}} return {totalOnline:ids.length,onlineByGame,activeMatches}; }
+export async function presenceSnapshot() {
+ const [online,arcade]=await Promise.all([redis.smembers('presence:users'),redis.smembers('presence:arcade')]);
+ const waiting:PresenceRoom[]=[],matches:PresenceRoom[]=[],seenRooms=new Set<string>(),seenServers=new Set<string>();
+ let cursor='0';do{const [next,keys]=await redis.scan(cursor,'MATCH','room:*','COUNT',100);cursor=next;
+   for(const key of keys){if(!/^room:[A-Z0-9]{6}$/.test(key)||seenRooms.has(key))continue;seenRooms.add(key);const raw=await redis.get(key);if(!raw)continue;
+     try{const room=JSON.parse(raw) as Room;if(room.status==='waiting')waiting.push({gameId:room.gameId,userIds:room.players.map(player=>player.id)});}catch{}}
+ }while(cursor!=='0');
+ cursor='0';do{const [next,keys]=await redis.scan(cursor,'MATCH','game:presence:*','COUNT',50);cursor=next;
+   for(const key of keys){if(seenServers.has(key))continue;seenServers.add(key);const serverId=key.slice('game:presence:'.length);const [raw,instanceRaw]=await Promise.all([redis.get(key),redis.get(`gameserver:instance:${serverId}`)]);
+     if(!raw||!instanceRaw)continue;try{const presence=JSON.parse(raw) as {bootId:string;rooms:PresenceRoom[]};const instance=JSON.parse(instanceRaw) as {bootId:string};
+       if(presence.bootId===instance.bootId&&Array.isArray(presence.rooms))for(const room of presence.rooms)if(typeof room.gameId==='string'&&Array.isArray(room.userIds))matches.push(room);
+     }catch{}}
+ }while(cursor!=='0');
+ return aggregatePresence(online,arcade,waiting,matches);
+}

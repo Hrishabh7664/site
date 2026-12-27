@@ -38,6 +38,7 @@ const createSchema=z.object({gameId:z.string(),map:z.string().min(1).max(40),mod
 app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.ping();r=true;}catch{} try{await pool.query("SELECT 1");d=true;}catch{} return reply.code(r&&d?200:503).send({ok:r&&d,redis:r,db:d});});
 app.get("/api/games",async()=>gameList);
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
+app.get('/api/presence',auth,async()=>presenceSnapshot());
 function validGameSecret(value:unknown){const expected=process.env.GAME_INTERNAL_SECRET??"";if(typeof value!=="string"||expected.length<32)return false;const supplied=Buffer.from(value),secret=Buffer.from(expected);return supplied.length===secret.length&&timingSafeEqual(supplied,secret);}
 app.post("/api/internal/game/admit",async(req,reply)=>{
   if(!validGameSecret(req.headers["x-game-internal-secret"]))return reply.code(403).send({error:{code:"FORBIDDEN"}});
@@ -69,18 +70,22 @@ app.post("/api/matchmaking/quick",auth,async(req:AuthRequest,reply)=>{const p=z.
 app.post("/api/session/result",auth,async(_req,reply)=>reply.code(403).send({error:{code:"SERVER_ONLY",message:"Match results are recorded by the game server."}}));
 app.setErrorHandler((error,_req,reply)=>{app.log.error(error);const issue=error as {statusCode?:number;message?:string};const status=issue.statusCode&&issue.statusCode>=400&&issue.statusCode<500?issue.statusCode:500;reply.code(status).send({error:{code:status===500?"INTERNAL_ERROR":"INVALID_REQUEST",message:status===500?"Something went wrong.":issue.message}});});
 
-await redis.del("presence:users");
-const userSockets=new Map<string,Set<string>>(); let presenceTimer:NodeJS.Timeout|undefined;
-async function broadcastPresence(){clearTimeout(presenceTimer);presenceTimer=setTimeout(async()=>{io.emit("presence:update",await presenceSnapshot());},1000);}
+await redis.del('presence:users','presence:arcade');
+const userSockets=new Map<string,Set<string>>(),arcadeSockets=new Map<string,Set<string>>(); let presenceTimer:NodeJS.Timeout|undefined;
+async function broadcastPresence(){clearTimeout(presenceTimer);presenceTimer=setTimeout(()=>{void presenceSnapshot().then(value=>io.emit('presence:update',value)).catch(()=>{});},500);}
+async function leaveArcade(userId:string,socketId:string){const active=arcadeSockets.get(userId);active?.delete(socketId);if(active&&!active.size){arcadeSockets.delete(userId);await redis.srem('presence:arcade',userId);await broadcastPresence();}}
 io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id?:string;sub?:string;jti:string}>(token);const result=await pool.query('SELECT id,(\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username,name,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions WHERE id=$2 AND user_id=users.id AND revoked_at IS NULL AND expires_at>now())',[claims.id??claims.sub,claims.jti]);const account=result.rows[0];if(!account?.name||!account?.displayName)throw new Error();delete account.name;socket.data.user=account as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
 io.on("connection",async socket=>{const user=socket.data.user as PlayerSummary;socket.join(`user:${user.id}`);const sockets=userSockets.get(user.id)??new Set<string>();sockets.add(socket.id);userSockets.set(user.id,sockets);if(sockets.size===1){await redis.multi().sadd("presence:users",user.id).expire("presence:users",86400).exec();await emitMemberPresence(user.id,true);}await broadcastPresence();
+ socket.on('arcade:enter',async()=>{const active=arcadeSockets.get(user.id)??new Set<string>();active.add(socket.id);arcadeSockets.set(user.id,active);if(active.size===1)await redis.sadd('presence:arcade',user.id);await broadcastPresence();});
+ socket.on('arcade:leave',async()=>leaveArcade(user.id,socket.id));
  socket.on("conversation:subscribe",async({conversationId}:{conversationId:string},ack?: (value:unknown)=>void)=>{if(!await membership(String(conversationId),user.id)){ack?.({ok:false,error:"CONVERSATION_FORBIDDEN"});return;}socket.join(`conversation:${conversationId}`);ack?.({ok:true});});
  socket.on("conversation:unsubscribe",({conversationId}:{conversationId:string})=>socket.leave(`conversation:${String(conversationId)}`));
  socket.on("message:send",async({conversationId,message}:{conversationId:string;message:unknown},ack?: (value:unknown)=>void)=>{try{const created=await createMessage(String(conversationId),user.id,message);ack?.({ok:true,message:created});}catch(cause){ack?.({ok:false,error:(cause as Error).message});}});
  socket.on("message:typing",async({conversationId,active}:{conversationId:string;active:boolean},ack?: (value:unknown)=>void)=>{const ok=await emitTyping(String(conversationId),user.id,active===true);ack?.({ok});});
  socket.on("room:subscribe",async({code}:{code:string})=>{const room=await getRoom(String(code).toUpperCase());if(!room?.players.some(p=>p.id===user.id))return;socket.join(`room:${room.code}`);socket.emit("room:state",room);});socket.on("room:unsubscribe",({code}:{code:string})=>socket.leave(`room:${String(code).toUpperCase()}`));
- socket.on("disconnect",async()=>{const current=userSockets.get(user.id);current?.delete(socket.id);if(!current?.size){userSockets.delete(user.id);await redis.srem("presence:users",user.id);await emitMemberPresence(user.id,false);await leaveCurrent(user.id);}await broadcastPresence();});
+ socket.on("disconnect",async()=>{await leaveArcade(user.id,socket.id);const current=userSockets.get(user.id);current?.delete(socket.id);if(!current?.size){userSockets.delete(user.id);await redis.srem("presence:users",user.id);await emitMemberPresence(user.id,false);await leaveCurrent(user.id);}await broadcastPresence();});
 });
+const presenceInterval=setInterval(()=>{void broadcastPresence();},5000);presenceInterval.unref();app.addHook('onClose',async()=>{clearInterval(presenceInterval);clearTimeout(presenceTimer);});
 const cleanupTimer=setInterval(()=>{void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));},60*60*1000);
 cleanupTimer.unref();app.addHook('onClose',async()=>clearInterval(cleanupTimer));
 const matchCleanupTimer=setInterval(()=>{void interruptFailedMatches().catch(()=>app.log.error("Match failure cleanup failed"));},15000);matchCleanupTimer.unref();app.addHook("onClose",async()=>clearInterval(matchCleanupTimer));
