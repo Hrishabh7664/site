@@ -24,11 +24,11 @@ test('two clients receive server snapshots and cannot join another owner', {skip
   await new Promise(resolve=>backend.listen(0,'127.0.0.1',resolve));const backendPort=backend.address().port;
   const port=32000+Math.floor(Math.random()*1000);let child,secondChild;const sockets=[];
   try{
-    child=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),GAME_SERVER_ID:id,GAME_SOCKET_PATH:'/game/socket.io',GAME_INTERNAL_SECRET:secret,BACKEND_INTERNAL_URL:`http://127.0.0.1:${backendPort}`},stdio:'ignore'});
+    child=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),GAME_SERVER_ID:id,GAME_ROOM_CAPACITY:'8',GAME_SOCKET_PATH:'/game/socket.io',GAME_INTERNAL_SECRET:secret,BACKEND_INTERNAL_URL:`http://127.0.0.1:${backendPort}`},stdio:'ignore'});
     for(let i=0;i<60;i++){try{if((await fetch(`http://127.0.0.1:${port}/health`)).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}
     const rawInstance=await redis.get(`gameserver:instance:${id}`);assert.ok(rawInstance,'test game server did not register');const instance=JSON.parse(rawInstance);const owner=`${id}:${instance.bootId}`;
     for(const matchId of [sessionId,secondSessionId,paperSessionId,chessSessionId,tankSessionId])await redis.set(`game:session:${matchId}:owner`,owner,'EX',30);
-    secondChild=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port+1),GAME_SERVER_ID:secondOwnerId,GAME_SOCKET_PATH:'/game/socket.io',GAME_INTERNAL_SECRET:secret,BACKEND_INTERNAL_URL:`http://127.0.0.1:${backendPort}`},stdio:'ignore'});
+    secondChild=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port+1),GAME_SERVER_ID:secondOwnerId,GAME_ROOM_CAPACITY:'8',GAME_SOCKET_PATH:'/game/socket.io',GAME_INTERNAL_SECRET:secret,BACKEND_INTERNAL_URL:`http://127.0.0.1:${backendPort}`},stdio:'ignore'});
     for(let i=0;i<60;i++){try{if((await fetch(`http://127.0.0.1:${port+1}/health`)).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}
     const remoteRaw=await redis.get(`gameserver:instance:${secondOwnerId}`);assert.ok(remoteRaw,'second game server did not register');await redis.set(`game:session:${remoteSessionId}:owner`,`${secondOwnerId}:${JSON.parse(remoteRaw).bootId}`,'EX',30);
     async function connect(token,matchId=sessionId,serverPort=port){const ws=new WebSocket(`ws://127.0.0.1:${serverPort}/game/socket.io/?EIO=4&transport=websocket`);sockets.push(ws);const events=[];
