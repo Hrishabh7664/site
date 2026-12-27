@@ -68,7 +68,7 @@ async function consumeChallenge(userId: string, purpose: Purpose, code: string, 
   return 'valid';
 }
 
-async function issue(app: FastifyInstance, reply: FastifyReply, account: Account, family = randomUUID(), client?: PoolClient) {
+export async function issue(app: FastifyInstance, reply: FastifyReply, account: Account, family = randomUUID(), client?: PoolClient) {
   const sessionId = randomUUID(), secret = randomBytes(64).toString("base64url");
   await (client??pool).query("INSERT INTO user_sessions(id,user_id,family_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,$4,now()+interval '7 days')", [sessionId, account.id, family, await digest(secret)]);
   const token = app.jwt.sign({ id: account.id, jti: sessionId });

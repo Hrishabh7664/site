@@ -139,6 +139,33 @@ services:
       postgres:
         condition: service_healthy
 
+  admin-bootstrap:
+    profiles: ["tools"]
+    build: ./apps/server
+    command: ["npm", "run", "admin:bootstrap"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://arcade:arcade@postgres:5432/campus_arcade}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      COLLEGE_EMAIL_DOMAINS: ${COLLEGE_EMAIL_DOMAINS}
+      JWT_SECRET: ${JWT_SECRET:-development-only-change-me}
+      AUTH_CHALLENGE_SECRET: ${AUTH_CHALLENGE_SECRET:-local-challenge-secret-change-me}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mailpit}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      MAIL_FROM: ${MAIL_FROM:-Guild <no-reply@local.test>}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-ttl"]

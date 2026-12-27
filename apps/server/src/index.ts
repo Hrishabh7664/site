@@ -4,6 +4,7 @@ import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 import cookie from "@fastify/cookie";
 import { authRoutes, session } from "./auth.js";
+import { adminAuthRoutes } from './adminAuth.js';
 import { jwtSecret } from "./config.js";
 import { profileRoutes } from "./profile.js";
 import { communityRoutes } from "./community.js";
@@ -26,7 +27,7 @@ import { createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, pres
 // The only public ingress is one Nginx hop; use the client IP it appends for auth limits.
 const app=Fastify({logger:true,trustProxy:(_address,hop)=>hop===0});
 const port=Number(process.env.PORT??3000); const secret=jwtSecret;
-await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
+await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); adminAuthRoutes(app); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
 const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);setNotificationIO(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
 app.decorateRequest("player", null as unknown as PlayerSummary);

@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {test} from 'node:test';
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import {pool,redis} from '../dist/db/clients.js';
+
+const base=process.env.TEST_API_BASE??'http://server:3000';
+test('student sessions cannot enter admin routes and Gmail cannot enroll as student',async()=>{
+  const app=Fastify();await app.register(jwt,{secret:process.env.JWT_SECRET??'development-only-change-me'});
+  const id=randomUUID(),sessionId=randomUUID(),suffix=id.slice(0,8);
+  try{
+    const anonymous=await fetch(`${base}/api/admin/me`);assert.equal(anonymous.status,401);
+    const signup=await fetch(`${base}/api/auth/register`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'ordinary.user@gmail.com',password:'Long-enough-test-password'})});assert.equal(signup.status,400);
+    await pool.query(`INSERT INTO users(id,username,name,visible_name,avatar_url,email,branch,admission_year,email_verified_at)
+      VALUES($1,$2,'Admin Gate Test',$3,'',$4,'it',2025,now())`,[id,`admin_gate_${suffix}`,`AdminGate${suffix}`,`admin-gate-${suffix}@example.invalid`]);
+    await pool.query("INSERT INTO user_sessions(id,user_id,family_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,'test',now()+interval '1 hour')",[sessionId,id,randomUUID()]);
+    const token=app.jwt.sign({id,jti:sessionId});
+    const denied=await fetch(`${base}/api/admin/me`,{headers:{authorization:`Bearer ${token}`}});assert.equal(denied.status,403);
+    const wrongLogin=await fetch(`${base}/api/admin/auth/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'ordinary.user@gmail.com',password:'not-the-password'})});assert.equal(wrongLogin.status,401);
+  }finally{await pool.query('DELETE FROM users WHERE id=$1',[id]);await app.close();await pool.end();redis.disconnect();}
+});
