@@ -1,5 +1,7 @@
 # College Corner
 
+College Corner is now a student discussion board. Migration `0020_corner_discussions.sql` adds Notices, Lost and Found, Campus Problems, Events and General Discussions while retaining historical question, suggestion and complaint records. The UI offers recent and trending views, text search, anonymous posting, attachments, comments, replies, voting, reporting and moderation. Historical official responses remain visible as archived responses. Status tracking and official response controls are removed from the student UI; the legacy fields and routes remain for stored data and API compatibility.
+
 Migration `0012_college_corner.sql` adds a subtype for student concerns and a separate official response table. Items reuse posts, comments, votes, reports, anonymous author mappings, and the identity review audit. They are excluded from the ordinary campus feed. A student can submit a question, complaint, or suggestion, optionally anonymously. Anonymous identity fields are absent from ordinary responses; real names and emails are never returned. Visible names follow profile privacy.
 
 `GET /api/college-corner` supports `type`, `status`, `sort=recent|supported`, `limit`, and an opaque `cursor`. `POST /api/college-corner` accepts `{body,type,anonymous}`. `GET /api/college-corner/:id` returns a permitted item, its status, aggregate support, and official responses. The existing post vote, comment, report, and audited identity routes apply. `DELETE /api/college-corner/:id` allows the author or a moderator role to remove an item.

@@ -5,7 +5,7 @@ import { session } from './auth.js';
 import { notify } from './notifications.js';
 
 const uuid=z.string().uuid();
-const kind=z.enum(['question','complaint','suggestion']);
+const kind=z.enum(['notice','lost_found','question','campus_problem','suggestion','event','general_discussion','complaint']);
 const status=z.enum(['open','under_review','response_received','resolved']);
 const officialRoles=new Set(['college_rep','admin','super_admin']);
 const moderationRoles=new Set(['moderator','college_rep','admin','super_admin']);
@@ -30,32 +30,36 @@ async function detail(id:string,viewer:{id:string;role:string}){
   const responses=await pool.query(`SELECT r.id,r.body,r.created_at AS "createdAt",r.updated_at AS "updatedAt",'official' AS designation,
     CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "authorName"
     FROM corner_official_responses r JOIN users u ON u.id=r.author_id WHERE r.post_id=$1 AND r.deleted_at IS NULL ORDER BY r.created_at,r.id`,[id]);
-  return {...found.rows[0],officialResponses:responses.rows,canManage:officialRoles.has(viewer.role),canModerate:moderationRoles.has(viewer.role)};
+  const assets=await pool.query('SELECT a.id,a.filename,a.mime_type AS "mimeType",a.byte_size AS "byteSize" FROM post_attachments pa JOIN media_assets a ON a.id=pa.asset_id WHERE pa.post_id=$1 ORDER BY a.created_at,a.id',[id]);
+  return {...found.rows[0],attachments:assets.rows,officialResponses:responses.rows,canManage:officialRoles.has(viewer.role),canModerate:moderationRoles.has(viewer.role)};
 }
 export function collegeCornerRoutes(app:FastifyInstance){
   app.post('/api/college-corner',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;
-    const parsed=z.object({body:z.string().trim().min(1).max(10000),type:kind,anonymous:z.boolean().default(false)}).strict().safeParse(request.body);
+    const parsed=z.object({body:z.string().trim().min(1).max(10000),type:kind,anonymous:z.boolean().default(false),attachmentIds:z.array(uuid).max(4).default([])}).strict().safeParse(request.body);
     if(!parsed.success)return fail(reply,400,'INVALID_CORNER_ITEM');
     const client=await pool.connect();try{await client.query('BEGIN');const created=await client.query("INSERT INTO posts(author_id,kind,body,anonymous) VALUES($1,'question',$2,$3) RETURNING id",[parsed.data.anonymous?null:user.id,parsed.data.body,parsed.data.anonymous]);const id=created.rows[0].id as string;
       if(parsed.data.anonymous)await client.query('INSERT INTO anonymous_post_authors(post_id,user_id) VALUES($1,$2)',[id,user.id]);
+      for(const assetId of parsed.data.attachmentIds){const linked=await client.query(`INSERT INTO post_attachments(post_id,asset_id)
+        SELECT $1,a.id FROM media_assets a WHERE a.id=$2 AND a.owner_id=$3 AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id) AND NOT EXISTS(SELECT 1 FROM messages msg WHERE msg.asset_id=a.id) RETURNING asset_id`,[id,assetId,user.id]);
+        if(!linked.rowCount){await client.query('ROLLBACK');return fail(reply,400,'INVALID_ATTACHMENT');}}
       await client.query('INSERT INTO corner_items(post_id,type) VALUES($1,$2)',[id,parsed.data.type]);await client.query('COMMIT');return reply.code(201).send(await detail(id,user));
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
   app.get('/api/college-corner',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;
-    const parsed=z.object({type:kind.optional(),status:status.optional(),sort:z.enum(['recent','supported']).default('recent'),cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(30).default(20)}).safeParse(request.query);
+    const parsed=z.object({type:kind.optional(),status:status.optional(),sort:z.enum(['recent','trending','supported']).default('recent'),q:z.string().trim().max(100).optional(),cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(30).default(20)}).safeParse(request.query);
     if(!parsed.success)return fail(reply,400,'INVALID_QUERY');const cursor=decode(parsed.data.cursor);if(cursor===false)return fail(reply,400,'INVALID_CURSOR');
     const {sort,limit}=parsed.data;
     const found=await pool.query(`WITH ranked AS (SELECT p.id,p.created_at,
       (SELECT coalesce(sum(v.value),0)::int FROM post_votes v WHERE v.post_id=p.id) AS score
       FROM corner_items ci JOIN posts p ON p.id=ci.post_id LEFT JOIN anonymous_post_authors apa ON apa.post_id=p.id
-      WHERE p.deleted_at IS NULL AND ($2::text IS NULL OR ci.type=$2) AND ($3::text IS NULL OR ci.status=$3)
+      WHERE p.deleted_at IS NULL AND ($2::text IS NULL OR ci.type=$2) AND ($3::text IS NULL OR ci.status=$3) AND ($6::text IS NULL OR to_tsvector('simple',p.body) @@ plainto_tsquery('simple',$6))
       AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$1 AND b.blocker_id=coalesce(p.author_id,apa.user_id)))
     ), anchor AS (SELECT id,created_at,score FROM ranked WHERE id=$4::uuid)
     SELECT r.id FROM ranked r LEFT JOIN anchor a ON true WHERE $4::uuid IS NULL OR
-      ${sort==='supported'?'(r.score,r.created_at,r.id)<(a.score,a.created_at,a.id)':'(r.created_at,r.id)<(a.created_at,a.id)'}
-    ORDER BY ${sort==='supported'?'r.score DESC,':''}r.created_at DESC,r.id DESC LIMIT $5`,[user.id,parsed.data.type??null,parsed.data.status??null,cursor,limit+1]);
+      ${sort!=='recent'?'(r.score,r.created_at,r.id)<(a.score,a.created_at,a.id)':'(r.created_at,r.id)<(a.created_at,a.id)'}
+    ORDER BY ${sort!=='recent'?'r.score DESC,':''}r.created_at DESC,r.id DESC LIMIT $5`,[user.id,parsed.data.type??null,parsed.data.status??null,cursor,limit+1,parsed.data.q||null]);
     const page=found.rows.slice(0,limit);const items=await Promise.all(page.map(row=>detail(row.id,user)));
     return {items:items.filter(Boolean),nextCursor:found.rows.length>limit?encode(page.at(-1).id):null};
   });
