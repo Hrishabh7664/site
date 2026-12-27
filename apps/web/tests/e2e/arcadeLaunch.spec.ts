@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 const student = { id: '00000000-0000-4000-8000-000000000001', username: 'arcade_test', name: 'Arcade Test', visibleName: 'PixelFox', avatarUrl: '', flair: null };
 const opponent = { id: '00000000-0000-4000-8000-000000000002', username: 'arcade_other', displayName: 'BinaryTiger', avatarUrl: '', flair: null, isHost: false, ready: true };
 const games = [
-  { id: 'slither', name: 'SLITHER', marker: 'Campus Arcade Slither match' },
+  { id: 'slither', name: 'SLITHER', marker: 'Guild Arcade Slither match' },
   { id: 'paperio', name: 'TERRITORY TRAILS', marker: 'TERRITORY TRAILS' },
   { id: 'chess', name: 'CAMPUS CHESS', marker: 'Chess board' },
   { id: 'tankwars', name: 'CAMPUS TANKS', marker: 'CAMPUS TANKS' },

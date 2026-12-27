@@ -1,10 +1,10 @@
-# Slither: Campus Arcade
+# Slither: Guild Arcade
 
-A playable Slither-style arena for Campus Arcade. The artwork is drawn with Canvas and CSS; sound effects are synthesized at runtime with the Web Audio API. There are no third-party image or audio files. The game code is MIT licensed.
+A playable Slither-style arena for Guild Arcade. The artwork is drawn with Canvas and CSS; sound effects are synthesized at runtime with the Web Audio API. There are no third-party image or audio files. The game code is MIT licensed.
 
 ## Run it
 
-Keep the Campus Arcade Docker stack running so its auth, room, Redis, Postgres, and Socket.IO services are available on port `8080`.
+Keep the Guild Arcade Docker stack running so its auth, room, Redis, Postgres, and Socket.IO services are available on port `8080`.
 
 ```powershell
 cd apps/games/slither
@@ -18,7 +18,7 @@ Open `http://localhost:5174`. Choose **Play Practice** for an animated solo run 
 
 The lobby owns player identity, matchmaking, room readiness, and the match handoff. Slither receives the lobby handoff in an embedded frame, authenticates peer signaling with the existing lobby token, and returns players to the lobby when they exit.
 
-1. Keep the Campus Arcade services running on port `8080`.
+1. Keep the Guild Arcade services running on port `8080`.
 2. In one terminal, run the game client from this folder with `npm install` and `npm run dev -- --port 5174`.
 3. In another terminal, run the lobby client from `apps/web` with:
 

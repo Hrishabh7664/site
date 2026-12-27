@@ -48,7 +48,7 @@ export default function AuthLanding({ onDone }: { onDone: () => void }) {
   }
 
   return <main className="landing"><div className="landing-orb orb-a"/><div className="landing-orb orb-b"/><section className="login-card">
-    <Link className="brand landing-brand" to="/"><span className="brand-glyph">c</span><span>campushub</span><i>.</i></Link>
+    <Link className="brand landing-brand" to="/"><span className="brand-glyph">g</span><span>Guild</span><i>.</i></Link>
     <p className="tagline">Your campus account</p>
     <div className="feed-tabs"><button type="button" className={mode === 'login' ? 'selected' : ''} onClick={() => switchMode('login')}>Log in</button><button type="button" className={mode === 'signup' ? 'selected' : ''} onClick={() => switchMode('signup')}>Sign up</button></div>
     <form className="login-form" onSubmit={submit}>

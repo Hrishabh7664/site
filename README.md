@@ -1,4 +1,4 @@
-# CampusVerse — Private College Social Network & Multiplayer Gaming Platform
+# Guild — Private College Social Network & Multiplayer Gaming Platform
 
 > **A verified, college-exclusive digital campus combining Reddit-style forums, Discord-style real-time lobbies, browser-based multiplayer gaming, competitive leaderboards, anonymous confessions, interest-based social discovery, and an admin-monitored technical club.**
 
@@ -14,7 +14,7 @@
 6. [Anonymous Confessions & Interest-Based Connections](#6-anonymous-confessions--interest-based-connections)
 7. [Technical Club & Developer Hub](#7-technical-club--developer-hub)
 8. [Student Leaderboard & Badge/Flair System](#8-student-leaderboard--badgeflair-system)
-9. [Campus Arcade — Multiplayer Gaming & Common Lobby](#9-campus-arcade--multiplayer-gaming--common-lobby)
+9. [Guild Arcade — Multiplayer Gaming & Common Lobby](#9-campus-arcade--multiplayer-gaming--common-lobby)
 10. [Initial Game Collection & Competitive Modes](#10-initial-game-collection--competitive-modes)
 11. [Planned System Architecture & Tech Stack](#11-planned-system-architecture--tech-stack)
 12. [Future Modules & Extensibility](#12-future-modules--extensibility)
@@ -25,7 +25,7 @@
 
 ## 1. Vision & Core Concept
 
-Traditional college portals are static and unengaging. **CampusVerse** is designed as a private, high-engagement digital campus accessible exclusively to verified students using the college's official email domain.
+Traditional college portals are static and unengaging. **Guild** is designed as a private, high-engagement digital campus accessible exclusively to verified students using the college's official email domain.
 
 It unifies five pillars into one modern, responsive web application (desktop and mobile):
 
@@ -33,7 +33,7 @@ It unifies five pillars into one modern, responsive web application (desktop and
 | :--- | :--- | :--- |
 | **Discussion Forums** | Reddit | Branch/year communities, nested comments, upvotes/downvotes, and smart feed ranking |
 | **Real-Time Rooms** | Discord | Live game lobbies, voice/text rooms, player presence, and interest-based group spaces |
-| **Campus Arcade** | Gaming Portals | Browser-based 2D & 3D multiplayer games, public/private rooms, tournaments, and rankings |
+| **Guild Arcade** | Gaming Portals | Browser-based 2D & 3D multiplayer games, public/private rooms, tournaments, and rankings |
 | **Campus Social** | Social Networks | Student profiles, activity feeds, anonymous confessions, and trait-based friend matching |
 | **Academic & Official** | Academic Portals | Verified academic rankings (`Campus Elite – Top 50`) and official College Corner responses |
 
@@ -46,7 +46,7 @@ It unifies five pillars into one modern, responsive web application (desktop and
   - Academic metadata: **Branch** (IT, Computer Engineering, EXTC, etc.), **Academic Year** (FE / SE / TE / BE), and **Division**.
   - Identity: Display name, profile picture, bio, interest tags, match history, and earned **Flairs & Badges**.
 - **Role-Based Access Control (RBAC)**:
-  - **Verified Student**: Full access to feeds, forums, College Corner, confessions, matching, and Campus Arcade.
+  - **Verified Student**: Full access to feeds, forums, College Corner, confessions, matching, and Guild Arcade.
   - **Club / Community Moderator**: Manages community threads and technical club spaces.
   - **Authorized College Representative**: Verified official accounts that respond to College Corner issues and update resolution statuses.
   - **Platform Admin**: Full moderation, tournament bracket control, technical club oversight, and abuse-audit access (including secure backend mapping for anonymous posts).
@@ -177,7 +177,7 @@ A unified recognition engine across academics, community helpfulness, and gaming
 
 ---
 
-## 9. Campus Arcade — Multiplayer Gaming & Common Lobby
+## 9. Guild Arcade — Multiplayer Gaming & Common Lobby
 
 Zero-install, browser-based multiplayer gaming exclusively for verified college students.
 
@@ -269,7 +269,7 @@ The platform is designed modularly so the following features can be plugged in c
 | **Phase 2** | **Social & Forums** | Campus Feed (filters + hot ranking), Reddit-style communities, nested comments, single-vote system, College Corner with status workflow |
 | **Phase 3** | **Engagement & Club** | Anonymous Confessions + daily leaderboard, Campus Connect trait matching, Admin-monitored Technical Club hub |
 | **Phase 4** | **Leaderboards & Flairs** | Academic Top 50 (`Campus Elite`), Community & Gaming leaderboards, global badge/flair rendering |
-| **Phase 5** | **Campus Arcade** | Common Gaming Lobby (public/private rooms, room codes, Quick Match), 5+ multiplayer games, Chess/Checkers automated knockout mode |
+| **Phase 5** | **Guild Arcade** | Common Gaming Lobby (public/private rooms, room codes, Quick Match), 5+ multiplayer games, Chess/Checkers automated knockout mode |
 | **Phase 6** | **Expansion** | DMs, Marketplace, Lost & Found, Event Calendar, Inter-branch championships |
 
 ---
@@ -281,31 +281,30 @@ To keep `main` clean and isolate game development:
 | Branch / Role | Access & Restrictions |
 | :--- | :--- |
 | **`main`** | Protected branch. Only repository admin (`Hrishabh7664`) can push directly. Force pushes and branch deletions are blocked. |
-| **`games`** | Dedicated branch for Campus Arcade and multiplayer game development. |
+| **`games`** | Dedicated branch for Guild Arcade and multiplayer game development. |
 | **`priyanshumishra0323`** | Restricted to committing and pushing **only** to the `games` branch. Direct pushes to `main` or creating/pushing to any other branch are disallowed. |
 | **Merging to `main`** | All changes from `games` must be submitted via a **Pull Request** and approved by `Hrishabh7664` before merging. |
 
 ---
 
-# Campus Arcade: Common Gaming Lobby MVP
+# Guild Arcade: Common Gaming Lobby MVP
 
-The arcade lobby is the first runnable vertical slice of CampusVerse. It coordinates identity, presence, room membership, matchmaking and session handoff. The server does **not** simulate or persist game state; each future game will run on the players' own devices.
+Guild's arcade lobby coordinates identity, presence, room membership, matchmaking and session handoff. Dedicated game server processes simulate active matches; the main backend persists trusted results. See [the current game networking contract](docs/game-networking.md).
 
 ## Architecture
 
 ```text
-Browser (React + Vite static build)
-    ï¿½  REST + Socket.IO (same public URL)
-    ?
-Nginx gateway :8080 ---------------? static web service
-    ï¿½ /api/* and /socket.io/*
-    ?
-Fastify + Socket.IO :3000
-    +-- Redis 7: expiring rooms, membership indexes, presence, quick match
-    +-- Postgres 16: dev user identities
+Browser (Guild web and game clients)
+  -> Nginx gateway :8080
+     -> Fastify social backend :3000
+     -> Game server local-1 :3100
+     -> Game server local-2 :3100
+     -> static web service
+Fastify and game servers -> Redis room coordination
+Fastify -> PostgreSQL durable student and match records
 ```
 
-There is one Node server process. The server relays lobby events and RTC signaling; it never handles gameplay packets beyond relaying the future signaling payload.
+The local stack runs one social backend and two dedicated game server processes. Redis coordinates rooms and owners; PostgreSQL stores student and match records.
 
 ## Run locally with Docker
 
@@ -316,9 +315,9 @@ There is one Node server process. The server relays lobby events and RTC signali
    docker compose up --build
    ```
 
-3. Open [http://localhost:8080](http://localhost:8080) and sign in with a dev handle such as `arjun`.
+3. Open [http://localhost:8080](http://localhost:8080) and sign in with a verified student account.
 
-Docker Compose starts the gateway, static frontend, Fastify/Socket.IO server, Redis and Postgres. The database schema is initialized on the first start. To reset development data, stop the stack and remove the `postgres-data` volume.
+Docker Compose starts the gateway, static frontend, Fastify/Socket.IO server, two game servers, Redis, Mailpit and Postgres. Migrations apply additively on startup.
 
 ## Cross-machine testing
 
@@ -326,11 +325,11 @@ Set `PUBLIC_URL` in `.env` to the host machine's reachable address, such as `htt
 
 ## Manual acceptance flow
 
-1. Open the lobby in two browser profiles and sign in as `arjun` and `priya`; presence and room lists update over Socket.IO without polling.
-2. Create a Slither public room as Arjun. Priya should see the room appear live and join it from the card or with its six-character code.
-3. Toggle ready as Priya. Arjun should see the updated badge, start the match, and both clients should reach the placeholder handoff screen.
+1. Open the lobby in two browser profiles and sign in as two verified students; presence and room lists update over Socket.IO.
+2. Create a Slither public room. The second student should see it and join from the card or with its six-character code.
+3. Have the second student ready up. The host should see the updated badge, start the match, and both clients should enter the authoritative game.
 4. Return to the lobby and verify the room is cleaned up. Create a private room and confirm it does not appear in public lists but joins by code.
-5. Use Quick Match for Tank Wars from both profiles; the second player should join the first open room.
+5. Use Quick Match for Guild's Campus Tanks from both profiles; the second player should join the first open room.
 6. For cross-machine testing, follow the `PUBLIC_URL` instructions above. Check the browser network panel while idle; there should be no periodic REST requests.
 
 A curl smoke script is included at `scripts/smoke-test.sh` for health, registry, dev login, room creation, single-player dev handoff, and cleanup.

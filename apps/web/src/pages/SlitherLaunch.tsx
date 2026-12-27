@@ -68,7 +68,7 @@ export default function SlitherLaunch({ handoff, userId, onReturn }: Props) {
     ><ArrowLeft size={14}/> RETURN TO LOBBY</button>
     <iframe
       ref={frame}
-      title="Campus Arcade Slither match"
+      title="Guild Arcade Slither match"
       src={gameUrl.toString()}
       allow="autoplay"
       style={{ width: "100%", height: "100%", border: 0, display: "block" }}

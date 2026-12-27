@@ -13,7 +13,7 @@ const port=smtp?Number(process.env.SMTP_PORT):1025;
 const secure=smtp?process.env.SMTP_SECURE==='true':false;
 const user=process.env.SMTP_USER?.trim();
 const pass=process.env.SMTP_PASS||process.env.SMTP_PASSWORD;
-const from=(process.env.SMTP_FROM||process.env.MAIL_FROM||'CampusVerse <no-reply@local.test>').trim();
+const from=(process.env.SMTP_FROM||process.env.MAIL_FROM||'Guild <no-reply@local.test>').trim();
 if(smtp&&(!host||!Number.isInteger(port)||port<1||port>65535||!user||!pass||!from||from.includes('@local.test'))){
   throw Error('SMTP mode requires SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM');
 }

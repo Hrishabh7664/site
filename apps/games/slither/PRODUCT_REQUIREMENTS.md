@@ -1,12 +1,12 @@
 # Product Requirements: Slither
 
 **Status:** MVP in progress  
-**Product:** Campus Arcade  
+**Product:** Guild Arcade
 **Game ID:** `slither`
 
 ## 1. Product goal
 
-Deliver a polished, immediately playable browser arena game in which players steer growing snakes, collect energy, avoid collisions, and compete for the highest score. It must support practice without a server and online rooms through the existing Campus Arcade handoff and peer signaling architecture.
+Deliver a polished browser arena game in which players steer growing snakes, collect energy, avoid collisions, and compete for the highest score. Practice runs locally; online rooms use the Guild Arcade handoff and dedicated authoritative game server.
 
 ## 2. Scope and mandatory agent boundaries
 

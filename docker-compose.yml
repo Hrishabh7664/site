@@ -55,7 +55,7 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      MAIL_FROM: ${MAIL_FROM:-CampusVerse <no-reply@local.test>}
+      MAIL_FROM: ${MAIL_FROM:-Guild <no-reply@local.test>}
       MEDIA_STORAGE_DIR: /app/uploads
       MEDIA_STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:-local}
       GCS_BUCKET: ${GCS_BUCKET:-}
