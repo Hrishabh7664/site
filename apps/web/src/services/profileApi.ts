@@ -3,13 +3,14 @@ import { request } from './api';
 export type PublicProfile = {
   id: string; username:string; visibleName: string | null; avatarUrl: string | null; branch: string | null;
   admissionYear: number | null; academicYear: number | null; division: string | null; bio: string | null;
+  latestSgpa: number | null; latestSgpaSemester: number | null;
   interests: string[]; skills: string[];
 };
 export type OwnProfile = PublicProfile & {
   email: string; name: string | null; username: string; privacyProfile: 'college' | 'friends' | 'private';
   role: string; discoverByName: boolean; emailVerified: boolean; legacyApproved: boolean;
 };
-export type ProfilePatch = Partial<Pick<OwnProfile, 'visibleName' | 'division' | 'bio' | 'interests' | 'skills' | 'privacyProfile' | 'discoverByName'>>;
+export type ProfilePatch = Partial<Pick<OwnProfile, 'visibleName' | 'division' | 'bio' | 'interests' | 'skills' | 'latestSgpa' | 'latestSgpaSemester' | 'privacyProfile' | 'discoverByName'>>;
 export type SearchProfile = Pick<PublicProfile, 'id' | 'visibleName' | 'branch' | 'admissionYear' | 'avatarUrl'>;
 
 export const profileApi = {

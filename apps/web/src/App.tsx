@@ -17,7 +17,6 @@ import { sectionThemes, type SectionKey } from './theme/sectionThemes';
 const ProfilePage=lazy(()=>import('./components/profile/ProfilePage'));
 const CommunityPage=lazy(()=>import('./components/community/CommunityPage'));
 const FeedPage=lazy(()=>import('./components/feed/FeedPage'));
-const FriendsPage=lazy(()=>import('./components/friends/FriendsPage'));
 const MessagesPage=lazy(()=>import('./components/messages/MessagesPage'));
 const ConfessionsPage=lazy(()=>import('./components/confessions/ConfessionsPage'));
 const CollegeCornerPage=lazy(()=>import('./components/corner/CollegeCornerPage'));
@@ -48,6 +47,7 @@ function Shell(){
  <main className="main-content"><SocialErrorBoundary key={location.pathname}><Suspense fallback={<div className="social-loading" role="status">Loading section...</div>}>{renderPage(location.pathname)}</Suspense></SocialErrorBoundary></main><nav className="mobile-nav">{navItems.slice(0,4).map(({key,path,icon:Icon,label})=><NavLink key={key} to={path} className={({isActive})=>isActive?'active':''}><Icon size={19}/><span>{label}</span></NavLink>)}<button className={more?'active':''} onClick={()=>setMore(!more)}><Menu size={19}/><span>More</span></button></nav>{more&&<div className="more-sheet"><div className="sheet-handle"/><Link to="/profile/me" onClick={()=>setMore(false)}>My profile<ChevronRight size={15}/></Link><Link to="/search" onClick={()=>setMore(false)}>Search students<ChevronRight size={15}/></Link><Link to="/discovery" onClick={()=>setMore(false)}>Discover students<ChevronRight size={15}/></Link>{navItems.slice(4).map(({key,path,icon:Icon,label})=><Link key={key} to={path} onClick={()=>setMore(false)}><Icon size={17}/>{label}<ChevronRight size={15}/></Link>)}<button onClick={()=>{signOutArcade();setSignedIn(false);navigate('/');}}>Sign out <LogOut size={16}/></button></div>}</div>;
 }
 function PageHeading({eyebrow,title,description,action}:{eyebrow:string;title:string;description:string;action?:ReactNode}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>}
+function LegacyFriendsRedirect(){const navigate=useNavigate();useEffect(()=>navigate('/profile/me'),[]);return <div className="page-wrap" role="status">Opening your profile...</div>;}
 function Feed(){return <FeedPage/>;}
 function Personal(){return <MessagesPage/>;}
 function Gaming(){return <GamingLobby/>}
@@ -55,6 +55,6 @@ function Confessions(){return <ConfessionsPage/>;}
 function CollegeCorner(){return <CollegeCornerPage/>;}
 function TechClub(){return <TechHubPage/>;}
 function Leaderboards(){return <div className="page-wrap leaderboard-page"><PageHeading eyebrow="CAMPUS RANKINGS" title="Leaderboards" description="Verified campus rankings will appear here when available."/><section className="social-empty">No verified rankings are available yet.</section></div>}
-function renderPage(path:string){if(path.startsWith('/personal/'))return <MessagesPage/>;if(path==='/friends')return <FriendsPage/>;if(path==='/discovery')return <DiscoveryPage/>;if(path==='/search')return <section className="page-wrap student-search-page"><h1>Search students</h1><ProfileSearch/></section>;if(path.startsWith('/profile/'))return <ProfilePage/>;if(path==='/communities'||path.startsWith('/communities/'))return <CommunityPage/>;const key=titleByPath[path]??'feed';switch(key){case 'feed':return <Feed/>;case 'personal':return <Personal/>;case 'gaming':return <Gaming/>;case 'confessions':return <Confessions/>;case 'college-corner':return <CollegeCorner/>;case 'tech-club':return <TechClub/>;case 'leaderboards':return <Leaderboards/>;}}
+function renderPage(path:string){if(path.startsWith('/personal/'))return <MessagesPage/>;if(path==='/friends')return <LegacyFriendsRedirect/>;if(path==='/discovery')return <DiscoveryPage/>;if(path==='/search')return <section className="page-wrap student-search-page"><h1>Search students</h1><ProfileSearch/></section>;if(path.startsWith('/profile/'))return <ProfilePage/>;if(path==='/communities'||path.startsWith('/communities/'))return <CommunityPage/>;const key=titleByPath[path]??'feed';switch(key){case 'feed':return <Feed/>;case 'personal':return <Personal/>;case 'gaming':return <Gaming/>;case 'confessions':return <Confessions/>;case 'college-corner':return <CollegeCorner/>;case 'tech-club':return <TechClub/>;case 'leaderboards':return <Leaderboards/>;}}
 function App(){return <Shell/>}
 export default App;

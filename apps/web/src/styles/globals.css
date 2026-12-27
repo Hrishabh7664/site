@@ -28,6 +28,20 @@
 .app-shell>.sidebar .nav-item{height:auto;min-height:42px;min-width:0;padding:10px 11px;line-height:1.35}
 .app-shell>.sidebar .nav-item svg{flex:none}
 .app-shell>.sidebar .nav-item span{min-width:0;overflow-wrap:anywhere}
+.profile-friends{margin:24px 0;padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--chrome)}
+.profile-friends header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.profile-friends h2{margin:0;font:600 20px 'Space Grotesk',sans-serif}
+.profile-friends h2 span,.profile-friends .request-count{color:var(--accent)}
+.profile-friends h3{margin:22px 0 10px;font-size:13px}
+.profile-friends small,.profile-friends p{color:var(--muted);font-size:12px}
+.profile-friend-list{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
+.profile-friend-list a,.profile-friend-list>span{display:flex;align-items:center;gap:8px;min-height:38px;padding:6px 10px;border:1px solid var(--line);border-radius:11px;font-size:12px}
+.profile-friend-list a:hover{border-color:var(--accent);color:var(--accent)}
+.profile-request{display:flex;align-items:center;flex-wrap:wrap;gap:9px;padding:10px 0;border-bottom:1px solid var(--line);font-size:12px}
+.profile-request>a{margin-right:auto;font-weight:600}
+.profile-request>span,.friend-pending{color:var(--muted);font-size:11px}
+.profile-request button,.profile-friends p button{padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--accent-soft);color:var(--accent);font-size:11px}
+@media(max-width:760px){.profile-friends{padding:15px}.profile-friends header{align-items:flex-start;flex-direction:column}.profile-request{gap:7px}}
 .profile-page{max-width:62rem;overflow-wrap:anywhere}
 .profile-heading{display:flex;justify-content:space-between;align-items:start;gap:1rem}
 .profile-card{display:flex;gap:1.5rem;align-items:start;padding:1.5rem;margin:1rem 0;border:1px solid var(--line);border-radius:var(--radius);background:var(--chrome)}

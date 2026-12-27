@@ -22,6 +22,24 @@ export function socialGraphRoutes(app:FastifyInstance){
       WHERE f.user_low=$1 OR f.user_high=$1 ORDER BY u.visible_name,u.id`,[user.id]);return {items:found.rows};
   });
 
+  app.get('/api/friends/profile/:userId',async(request,reply)=>{
+    const viewer=await actor(app,request,reply);if(!viewer)return reply;
+    const target=(request.params as {userId:string}).userId;
+    if(!uuid.safeParse(target).success)return fail(reply,400,'INVALID_USER');
+    if(target!==viewer.id&&await blocked(viewer.id,target))return fail(reply,403,'USER_UNAVAILABLE');
+    const profile=await pool.query("SELECT privacy_profile FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)",[target]);
+    if(!profile.rowCount)return fail(reply,404,'USER_NOT_FOUND');
+    if(target!==viewer.id&&(profile.rows[0].privacy_profile==='private'||profile.rows[0].privacy_profile==='friends'&&!await friends(viewer.id,target)))return fail(reply,403,'PROFILE_PRIVATE');
+    const count=await pool.query('SELECT count(*)::int AS count FROM friendships WHERE user_low=$1 OR user_high=$1',[target]);
+    const found=await pool.query(`SELECT u.id,u.visible_name AS "visibleName",u.avatar_url AS "avatarUrl",f.created_at AS "friendsSince"
+      FROM friendships f JOIN users u ON u.id=CASE WHEN f.user_low=$1 THEN f.user_high ELSE f.user_low END
+      WHERE (f.user_low=$1 OR f.user_high=$1) AND (u.email_verified_at IS NOT NULL OR u.access_approved_at IS NOT NULL)
+        AND (u.id=$2 OR u.privacy_profile='college' OR (u.privacy_profile='friends' AND EXISTS(SELECT 1 FROM friendships vf WHERE vf.user_low=least(u.id,$2::uuid) AND vf.user_high=greatest(u.id,$2::uuid))))
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$2))
+      ORDER BY lower(u.visible_name),u.id LIMIT 100`,[target,viewer.id]);
+    return {count:count.rows[0].count,items:found.rows};
+  });
+
   app.get('/api/friends/requests',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;
     const found=await pool.query(`SELECT r.id,r.sender_id AS "senderId",r.receiver_id AS "receiverId",r.created_at AS "createdAt",
@@ -66,7 +84,7 @@ export function socialGraphRoutes(app:FastifyInstance){
       const block=await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)',[user.id,target]);if(block.rowCount){await client.query('ROLLBACK');return fail(reply,403,'USER_UNAVAILABLE');}
       const [low,high]=pair(user.id,target);const existing=await client.query('SELECT 1 FROM friendships WHERE user_low=$1 AND user_high=$2',[low,high]);if(existing.rowCount){await client.query('ROLLBACK');return fail(reply,409,'ALREADY_FRIENDS');}
       const recent=await client.query("SELECT count(*)::int AS count FROM friend_requests WHERE sender_id=$1 AND created_at>now()-interval '1 day'",[user.id]);if(recent.rows[0].count>=50){await client.query('ROLLBACK');return fail(reply,429,'REQUEST_LIMIT');}
-      const inserted=await client.query('INSERT INTO friend_requests(sender_id,receiver_id) VALUES($1,$2) RETURNING id',[user.id,target]);await client.query('COMMIT');await notify(target,user.id,'friend_request',inserted.rows[0].id,'You have a new friend request.','/friends');return reply.code(201).send({id:inserted.rows[0].id});
+      const inserted=await client.query('INSERT INTO friend_requests(sender_id,receiver_id) VALUES($1,$2) RETURNING id',[user.id,target]);await client.query('COMMIT');await notify(target,user.id,'friend_request',inserted.rows[0].id,'You have a new friend request.','/profile/me');return reply.code(201).send({id:inserted.rows[0].id});
     }catch(cause:any){await client.query('ROLLBACK');if(cause?.code==='23505')return fail(reply,409,'REQUEST_EXISTS');throw cause;}finally{client.release();}
   });
 
@@ -78,7 +96,7 @@ export function socialGraphRoutes(app:FastifyInstance){
       const sender=found.rows[0].sender_id as string;
       const block=await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)',[user.id,sender]);if(block.rowCount){await client.query('ROLLBACK');return fail(reply,403,'USER_UNAVAILABLE');}
       const [low,high]=pair(user.id,sender);await client.query('INSERT INTO friendships(user_low,user_high) VALUES($1,$2) ON CONFLICT DO NOTHING',[low,high]);
-      await client.query("UPDATE friend_requests SET status='accepted',decided_at=now() WHERE id=$1",[id]);await client.query('COMMIT');await notify(sender,user.id,'friend_accepted',id,'A friend request was accepted.','/friends');return {ok:true};
+      await client.query("UPDATE friend_requests SET status='accepted',decided_at=now() WHERE id=$1",[id]);await client.query('COMMIT');await notify(sender,user.id,'friend_accepted',id,'A friend request was accepted.','/profile/me');return {ok:true};
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
 

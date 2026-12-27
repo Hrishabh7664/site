@@ -7,19 +7,28 @@ import { isVisibleNameConflict } from './services/studentIdentity.js';
 
 const idSchema = z.string().uuid();
 const tag = z.string().trim().min(1).max(40);
+const sgpa = z.number().finite().min(0).max(10).refine(value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8);
 const patchSchema = z.object({
   visibleName: z.string().min(3).max(20).regex(/^\S(?:.*\S)?$/).optional(),
   division: z.string().trim().max(40).nullable().optional(),
   bio: z.string().max(500).nullable().optional(),
   interests: z.array(tag).max(20).optional(),
   skills: z.array(tag).max(20).optional(),
+  latestSgpa: sgpa.nullable().optional(),
+  latestSgpaSemester: z.number().int().min(1).max(16).nullable().optional(),
   privacyProfile: z.enum(['college', 'friends', 'private']).optional(),
   discoverByName: z.boolean().optional()
-}).strict();
+}).strict().superRefine((value, context) => {
+  if ('latestSgpa' in value || 'latestSgpaSemester' in value) {
+    if (!('latestSgpa' in value) || !('latestSgpaSemester' in value) || (value.latestSgpa === null) !== (value.latestSgpaSemester === null)) {
+      context.addIssue({ code: 'custom', path: ['latestSgpa'], message: 'SGPA and semester must be set or cleared together.' });
+    }
+  }
+});
 
-const ownSelect = `SELECT id,email,name,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,privacy_profile AS "privacyProfile",role,discover_by_name AS "discoverByName",email_verified_at IS NOT NULL AS "emailVerified",access_approved_at IS NOT NULL AS "legacyApproved" FROM users WHERE id=$1`;
-const publicSelect = `SELECT id,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,privacy_profile AS "privacyProfile" FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)`;
-const columns = { visibleName: 'visible_name', division: 'division', bio: 'bio', interests: 'interests', skills: 'skills', privacyProfile: 'privacy_profile', discoverByName: 'discover_by_name' } as const;
+const ownSelect = `SELECT id,email,name,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,latest_sgpa::float8 AS "latestSgpa",latest_sgpa_semester AS "latestSgpaSemester",privacy_profile AS "privacyProfile",role,discover_by_name AS "discoverByName",email_verified_at IS NOT NULL AS "emailVerified",access_approved_at IS NOT NULL AS "legacyApproved" FROM users WHERE id=$1`;
+const publicSelect = `SELECT id,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,latest_sgpa::float8 AS "latestSgpa",latest_sgpa_semester AS "latestSgpaSemester",privacy_profile AS "privacyProfile" FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)`;
+const columns = { visibleName: 'visible_name', division: 'division', bio: 'bio', interests: 'interests', skills: 'skills', latestSgpa: 'latest_sgpa', latestSgpaSemester: 'latest_sgpa_semester', privacyProfile: 'privacy_profile', discoverByName: 'discover_by_name' } as const;
 
 function failure(reply: FastifyReply, status: number, code: string, field?: string) {
   return reply.code(status).send({ error: { code, message: field ? `Invalid ${field}.` : code.replaceAll('_', ' '), ...(field ? { field } : {}) } });

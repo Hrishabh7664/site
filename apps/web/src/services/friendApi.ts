@@ -6,6 +6,7 @@ export type FriendRequest={id:string;senderId:string;receiverId:string;otherId:s
 export const friendApi={
   status:(userId:string)=>request<FriendStatus>(`/friends/status/${userId}`),
   list:()=>request<{items:Friend[]}>('/friends'),
+  profile:(userId:string)=>request<{count:number;items:Friend[]}>(`/friends/profile/${userId}`),
   requests:()=>request<{incoming:FriendRequest[];outgoing:FriendRequest[]}>('/friends/requests'),
   send:(userId:string)=>request<{id:string}>('/friends/requests',{method:'POST',body:JSON.stringify({userId})}),
   decide:(id:string,action:'accept'|'reject'|'cancel')=>request<{ok:boolean}>(`/friends/requests/${id}/${action}`,{method:'POST',body:'{}'}),
