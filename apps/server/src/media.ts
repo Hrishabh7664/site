@@ -5,9 +5,10 @@ import { pool } from './db/clients.js';
 import { session } from './auth.js';
 import { detectMime, mediaStorage } from './services/mediaStorage.js';
 import { drainMediaCleanup, enqueueMediaDeletion } from './services/mediaCleanup.js';
+import { ensureAcademicMemberships } from './services/communityService.js';
 
 function fail(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
-async function user(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const account=await session(app,request);if(!account){fail(reply,401,'UNAUTHORIZED');return null;}return account;}
+async function user(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const account=await session(app,request);if(!account){fail(reply,401,'UNAUTHORIZED');return null;}await ensureAcademicMemberships(account.id);return account;}
 export function mediaRoutes(app:FastifyInstance){
   app.addContentTypeParser('application/octet-stream',{parseAs:'buffer'},(_request,body,done)=>done(null,body));
   app.post('/api/media',{bodyLimit:5242880},async(request,reply)=>{

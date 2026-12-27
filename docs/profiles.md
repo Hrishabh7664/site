@@ -1,6 +1,6 @@
 # Student profiles
 
-`0004_profiles.sql` adds division, biography, interests, skills, privacy, role, and a real-name discovery opt-in to `users`. `0005_academic_year.sql` adds a nullable academic year with a range constraint. Existing account IDs, emails, passwords, and sessions are unchanged. An academic year is left pending until an authorized process supplies it; the server does not infer verified academic identity from the calendar.
+`0004_profiles.sql` adds division, biography, interests, skills, privacy, role, and a real-name discovery opt-in to `users`. `0005_academic_year.sql` adds a nullable academic year with a range constraint. Existing account IDs, emails, passwords, and sessions are unchanged. Academic year is now calculated from admission year with a July 1 UTC rollover for community membership. Division is student-entered and is not college-verified.
 
 The database default for `privacy_profile` is `college`, and signup also writes that value explicitly for new accounts. This setting makes a verified student's visible name and public profile searchable to other authenticated, verified students. It does not opt the student into recommendation matching or real-name search. Existing privacy choices are not changed.
 

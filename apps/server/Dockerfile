@@ -16,5 +16,7 @@ COPY tests/roomConcurrency.test.mjs ./tests/roomConcurrency.test.mjs
 COPY tests/gameResults.integration.test.mjs ./tests/gameResults.integration.test.mjs
 COPY tests/gameAllocation.integration.test.mjs ./tests/gameAllocation.integration.test.mjs
 COPY tests/profileSgpa.integration.test.mjs ./tests/profileSgpa.integration.test.mjs
+COPY tests/academicCommunities.integration.test.mjs ./tests/academicCommunities.integration.test.mjs
+COPY tests/academicCommunityAccess.integration.test.mjs ./tests/academicCommunityAccess.integration.test.mjs
 EXPOSE 3000
 CMD ["npm", "start"]

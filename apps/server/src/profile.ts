@@ -4,13 +4,14 @@ import { pool } from './db/clients.js';
 import { session } from './auth.js';
 import { blocked, friends } from './socialGraph.js';
 import { isVisibleNameConflict } from './services/studentIdentity.js';
+import { autoJoinDefaults, invalidateAcademicMemberships } from './services/communityService.js';
 
 const idSchema = z.string().uuid();
 const tag = z.string().trim().min(1).max(40);
 const sgpa = z.number().finite().min(0).max(10).refine(value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8);
 const patchSchema = z.object({
   visibleName: z.string().min(3).max(20).regex(/^\S(?:.*\S)?$/).optional(),
-  division: z.string().trim().max(40).nullable().optional(),
+  division: z.string().trim().max(40).regex(/^[a-zA-Z0-9]+(?:[ -][a-zA-Z0-9]+)*$/).nullable().optional(),
   bio: z.string().max(500).nullable().optional(),
   interests: z.array(tag).max(20).optional(),
   skills: z.array(tag).max(20).optional(),
@@ -90,8 +91,10 @@ export function profileRoutes(app: FastifyInstance) {
     const setters = entries.map(([key], index) => `${columns[key]}=$${index + 2}`).join(',');
     const client=await pool.connect();try{await client.query('BEGIN');
       await client.query(`UPDATE users SET ${setters} WHERE id=$1`, [account.id, ...entries.map(([, value]) => value)]);
+      if('division' in parsed.data){const identity=await client.query('SELECT branch,admission_year FROM users WHERE id=$1',[account.id]);await autoJoinDefaults(account.id,identity.rows[0].branch,identity.rows[0].admission_year,client);}
       if(parsed.data.privacyProfile&&parsed.data.privacyProfile!=='college')await client.query('UPDATE discovery_preferences SET opt_in=false,updated_at=now() WHERE user_id=$1',[account.id]);
       await client.query('COMMIT');
+      if('division' in parsed.data)await invalidateAcademicMemberships(account.id);
     }catch(cause){await client.query('ROLLBACK');if(isVisibleNameConflict(cause))return reply.code(409).send({error:{code:'VISIBLE_NAME_TAKEN',message:'Visible name is already in use.',field:'visibleName'}});throw cause;}finally{client.release();}
     return (await pool.query(ownSelect, [account.id])).rows[0];
   });

@@ -4,6 +4,7 @@ import { pool } from './db/clients.js';
 import { session } from './auth.js';
 import { drainMediaCleanup, enqueueMediaDeletion } from './services/mediaCleanup.js';
 import { notify, notifyMentions } from './notifications.js';
+import { ensureAcademicMemberships } from './services/communityService.js';
 
 const uuid = z.string().uuid();
 const createPost = z.object({body:z.string().trim().min(1).max(10000),kind:z.enum(['text','question','poll']).default('text'),communitySlug:z.string().min(1).max(80).nullable().optional(),anonymous:z.boolean().default(false),pollOptions:z.array(z.string().trim().min(1).max(160)).min(2).max(10).optional(),attachmentIds:z.array(uuid).max(4).default([])}).strict().superRefine((value,context)=>{
@@ -21,6 +22,7 @@ type PostAccess = {id:string;author_id:string|null;anonymous:boolean;community_i
 function error(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function viewer(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply):Promise<Viewer|null>{
   const user=await session(app,request);if(!user){error(reply,401,'UNAUTHORIZED');return null;}
+  await ensureAcademicMemberships(user.id);
   const found=await pool.query('SELECT role FROM users WHERE id=$1',[user.id]);return {id:user.id,role:found.rows[0].role};
 }
 async function access(postId:string,userId:string):Promise<PostAccess|null>{
