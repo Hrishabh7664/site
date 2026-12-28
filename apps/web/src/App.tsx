@@ -15,6 +15,7 @@ import './theme/arcade.css';
 import { sectionThemes, type SectionKey } from './theme/sectionThemes';
 
 const ProfilePage=lazy(()=>import('./components/profile/ProfilePage'));
+const AdminApp=lazy(()=>import('./components/admin/AdminApp'));
 const CommunityPage=lazy(()=>import('./components/community/CommunityPage'));
 const FeedPage=lazy(()=>import('./components/feed/FeedPage'));
 const MessagesPage=lazy(()=>import('./components/messages/MessagesPage'));
@@ -56,5 +57,5 @@ function CollegeCorner(){return <CollegeCornerPage/>;}
 function TechClub(){return <TechHubPage/>;}
 function Leaderboards(){return <div className="page-wrap leaderboard-page"><PageHeading eyebrow="CAMPUS RANKINGS" title="Leaderboards" description="Verified campus rankings will appear here when available."/><section className="social-empty">No verified rankings are available yet.</section></div>}
 function renderPage(path:string){if(path.startsWith('/personal/'))return <MessagesPage/>;if(path==='/friends')return <LegacyFriendsRedirect/>;if(path==='/discovery')return <DiscoveryPage/>;if(path==='/search')return <section className="page-wrap student-search-page"><h1>Search students</h1><ProfileSearch/></section>;if(path.startsWith('/profile/'))return <ProfilePage/>;if(path==='/communities'||path.startsWith('/communities/'))return <CommunityPage/>;const key=titleByPath[path]??'feed';switch(key){case 'feed':return <Feed/>;case 'personal':return <Personal/>;case 'gaming':return <Gaming/>;case 'confessions':return <Confessions/>;case 'college-corner':return <CollegeCorner/>;case 'tech-club':return <TechClub/>;case 'leaderboards':return <Leaderboards/>;}}
-function App(){return <Shell/>}
+function App(){return window.location.pathname.startsWith('/admin')?<Suspense fallback={<div role="status">Loading administration...</div>}><AdminApp/></Suspense>:<Shell/>}
 export default App;

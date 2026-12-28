@@ -1,0 +1,120 @@
+import {useCallback,useEffect,useState,type FormEvent,type ReactNode} from 'react';
+import {AlertTriangle,BarChart3,BookOpen,Flag,Gamepad2,LogOut,Menu,Settings,Shield,ShieldAlert,Trophy,Users,X} from 'lucide-react';
+import {api,request,tokenKey} from '../../services/api';
+import './admin.css';
+
+type Row=Record<string,unknown>;
+type Page='overview'|'reports'|'users'|'games'|'rooms'|'matches'|'communities'|'tournaments'|'settings'|'audit';
+type Field={key:string;label:string;type?:'text'|'number'|'datetime-local'|'select';options?:string[]};
+type Action={title:string;path:string;method:'POST'|'PATCH';body:Row;fields?:Field[];confirm?:string};
+const adminEmail='guild3935@gmail.com';
+const pages: {key:Page;label:string;icon:typeof Shield}[]=[
+  {key:'overview',label:'Overview',icon:BarChart3},{key:'reports',label:'Reports',icon:Flag},
+  {key:'users',label:'Students',icon:Users},{key:'games',label:'Games',icon:Gamepad2},
+  {key:'rooms',label:'Rooms',icon:Shield},{key:'matches',label:'Matches & rankings',icon:Trophy},
+  {key:'communities',label:'Communities',icon:BookOpen},{key:'tournaments',label:'Tournaments',icon:Trophy},
+  {key:'settings',label:'Platform settings',icon:Settings},{key:'audit',label:'Audit log',icon:ShieldAlert}
+];
+const str=(row:Row,key:string)=>String(row[key]??'');
+const date=(input:unknown)=>input?new Date(String(input)).toLocaleString():'-';
+const reason:Field={key:'reason',label:'Documented reason'};
+const uuidField=(key:string,label:string):Field=>({key,label});
+
+export default function AdminApp(){
+  const [authorized,setAuthorized]=useState<boolean|null>(null);
+  const [loginStep,setLoginStep]=useState<'credentials'|'bootstrap'|'code'>('credentials');
+  const [password,setPassword]=useState(''),[code,setCode]=useState('');
+  const [page,setPage]=useState<Page>('overview'),[menu,setMenu]=useState(false);
+  const [records,setRecords]=useState<Row[]>([]),[overview,setOverview]=useState<Row>({});
+  const [query,setQuery]=useState(''),[userStatus,setUserStatus]=useState('all'),[userRole,setUserRole]=useState('all');
+  const [reportStatus,setReportStatus]=useState('pending'),[reportSource,setReportSource]=useState('all');
+  const [action,setAction]=useState<Action|null>(null),[form,setForm]=useState<Row>({});
+  const [history,setHistory]=useState<{name:string;warnings:Row[];actions:Row[]}|null>(null);
+  const [ranking,setRanking]=useState<Row[]|null>(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const load=useCallback(async()=>{
+    setBusy(true);setError('');
+    const paths:Record<Page,string>={
+      overview:'/admin/overview',reports:`/admin/reports?status=${reportStatus}${reportSource==='all'?'':`&source=${reportSource}`}`,
+      users:`/admin/users?q=${encodeURIComponent(query)}&status=${userStatus}&role=${userRole}`,
+      games:'/admin/games',rooms:'/admin/rooms',matches:'/admin/matches',
+      communities:'/admin/communities',tournaments:'/admin/tournaments',settings:'/admin/settings',audit:'/admin/audit'
+    };
+    try{
+      if(page==='overview')setOverview(await request<Row>(paths.overview));
+      else setRecords((await request<{items:Row[]}>(paths[page])).items);
+    }catch(cause){const failure=cause as Error&{status?:number};setError(failure.message);if(failure.status===401||failure.status===403)setAuthorized(false);}
+    finally{setBusy(false);}
+  },[page,query,userStatus,userRole,reportStatus,reportSource]);
+  useEffect(()=>{void request('/admin/me').then(()=>setAuthorized(true)).catch(()=>setAuthorized(false));},[]);
+  useEffect(()=>{if(authorized)void load();},[authorized,load]);
+  async function login(event:FormEvent){
+    event.preventDefault();setBusy(true);setError('');setNotice('');
+    try{
+      if(loginStep==='credentials'){
+        await request('/admin/auth/login',{method:'POST',body:JSON.stringify({email:adminEmail,password})});
+        setPassword('');setLoginStep('code');setNotice('A sign-in code was sent to the Guild Master mailbox.');
+      }else if(loginStep==='bootstrap'){
+        await request('/admin/auth/verify-email',{method:'POST',body:JSON.stringify({email:adminEmail,code})});
+        setCode('');setLoginStep('credentials');setNotice('Email verified. Sign in to receive a new code.');
+      }else{
+        const result=await request<{token:string}>('/admin/auth/confirm',{method:'POST',body:JSON.stringify({email:adminEmail,code})});
+        localStorage.setItem(tokenKey,result.token);setCode('');setAuthorized(true);window.history.replaceState(null,'','/admin');
+      }
+    }catch(cause){setError((cause as Error).message);}finally{setBusy(false);}
+  }
+  function open(next:Action){setAction(next);setForm({...next.body});setError('');}
+  function change(key:string,input:string,type?:Field['type']){
+    setForm(previous=>({...previous,[key]:type==='number'?Number(input):key==='value'&&typeof previous.value==='boolean'?input==='true':key==='pinned'?input==='true':input}));
+  }
+  async function submit(event:FormEvent){
+    event.preventDefault();if(!action)return;
+    const payload:Row={...form};
+    if(typeof payload.reason!=='string'||payload.reason.trim().length<10){setError('Enter a reason of at least 10 characters.');return;}
+    if(action.confirm&&payload.confirm!==action.confirm){setError(`Type ${action.confirm} to confirm.`);return;}
+    if(action.path==='/admin/tournaments'){
+      const start=new Date(String(payload.startsAt));
+      if(Number.isNaN(start.getTime())){setError('Enter a valid start time.');return;}
+      payload.startsAt=start.toISOString();
+      payload.rules={maxEntrants:Number(payload.maxEntrants),format:payload.format,notes:payload.notes};
+      delete payload.maxEntrants;delete payload.format;delete payload.notes;
+    }
+    setBusy(true);setError('');
+    try{
+      const result=await request<Row>(action.path,{method:action.method,body:JSON.stringify(payload)});
+      setNotice(action.path.endsWith('/reveal-author')?`Authorized author: ${str(result,'visibleName')} (${str(result,'id')}). Disclosure was audited.`:'Saved and recorded in the audit log.');
+      setAction(null);await load();
+    }catch(cause){setError((cause as Error).message);}finally{setBusy(false);}
+  }
+  function command(title:string,path:string,method:Action['method'],body:Row,fields:Field[]=[],confirm?:string){
+    open({title,path,method,body,fields:[...fields,reason,...(confirm?[{key:'confirm',label:`Type ${confirm} to confirm`}]:[])],confirm});
+  }
+  async function signOut(){try{await api.logout();}catch{}localStorage.removeItem(tokenKey);setAuthorized(false);window.history.replaceState(null,'','/admin/login');}
+  async function showHistory(row:Row){try{const data=await request<{warnings:Row[];actions:Row[]}>(`/admin/users/${row.id}/history`);setHistory({name:str(row,'visibleName'),...data});}catch(cause){setError((cause as Error).message);}}
+  async function showRanking(){try{const data=await request<{items:Row[]}>('/admin/leaderboards');setRanking(data.items);}catch(cause){setError((cause as Error).message);}}
+  const table=(headers:string[],cells:(row:Row)=>ReactNode)=>(
+    <div className="admin-table-wrap"><table><thead><tr>{headers.map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{records.map((row,index)=><tr key={str(row,'id')||str(row,'key')||index}>{cells(row)}</tr>)}</tbody></table></div>
+  );
+  if(authorized===null)return <main className="admin-wait" role="status">Checking administrator session...</main>;
+  if(!authorized)return <main className="admin-login"><section className="admin-login-card"><div className="admin-mark"><Shield size={24}/> Guild Master</div><h1>{loginStep==='bootstrap'?'Verify the administrator mailbox':loginStep==='code'?'Confirm sign-in':'Administrator sign-in'}</h1><p>Restricted to the verified Guild Master account. A new email code is required for each sign-in.</p><form onSubmit={login}><label>Email<input value={adminEmail} disabled/></label>{loginStep==='credentials'?<label>Password<input type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} required/></label>:<label>Six-digit email code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" value={code} onChange={event=>setCode(event.target.value)} required/></label>}{error&&<div className="admin-error" role="alert">{error}</div>}{notice&&<p role="status">{notice}</p>}<button className="admin-primary" disabled={busy}>{busy?'Working...':loginStep==='credentials'?'Send sign-in code':loginStep==='bootstrap'?'Verify email':'Open dashboard'}</button></form><div className="admin-login-links">{loginStep==='credentials'?<button onClick={()=>setLoginStep('bootstrap')}>First-time email verification</button>:<button onClick={()=>setLoginStep('credentials')}>Back to sign-in</button>}</div></section></main>;
+  return <div className="admin-layout">
+    <aside className={`admin-side ${menu?'open':''}`}><div className="admin-brand"><Shield size={24}/><span>Guild Master</span><button className="admin-side-close" onClick={()=>setMenu(false)} aria-label="Close menu"><X size={18}/></button></div><p className="admin-caption">PLATFORM CONTROL</p><nav>{pages.map(({key,label,icon:Icon})=><button key={key} className={page===key?'active':''} onClick={()=>{setPage(key);setMenu(false);}}><Icon size={18}/>{label}</button>)}</nav><button className="admin-signout" onClick={signOut}><LogOut size={17}/> Sign out</button></aside>
+    <div className="admin-main"><header className="admin-top"><button className="admin-menu" onClick={()=>setMenu(true)} aria-label="Open menu"><Menu/></button><div><span>Administration</span><h1>{pages.find(item=>item.key===page)?.label}</h1></div><strong>Guild Master <Shield size={14}/></strong></header>
+    <main className="admin-content">{notice&&<div className="admin-notice" role="status">{notice}<button onClick={()=>setNotice('')}>Close</button></div>}{error&&!action&&<div className="admin-error" role="alert">{error}</div>}{busy&&<div className="admin-loading" role="status">Loading...</div>}
+    {page==='overview'&&<><div className="admin-cards">{[['Registered students','students'],['Verified students','verified'],['Online students','totalOnline'],['Active rooms','activeRooms'],['Active matches','activeMatches'],['Posts','posts'],['Confessions','confessions'],['Pending reports','pendingReports'],['Suspended','suspended'],['Banned','banned']].map(([label,key])=><article key={key} className="admin-card"><small>{label}</small><strong>{str(overview,key)||'0'}</strong></article>)}</div><div className="admin-panels"><section className="admin-panel"><h2>Service health</h2>{Object.entries((overview.health??{}) as Row).map(([name,ok])=><p key={name}><span>{name}</span><b className={ok?'good':'bad'}>{ok===null?'Not configured':ok?'Healthy':'Unavailable'}</b></p>)}</section><section className="admin-panel"><h2>Community activity (7 days)</h2>{((overview.communityActivity??[]) as Row[]).map(row=><p key={str(row,'id')}><span>{str(row,'name')}</span><b>{str(row,'posts')} posts</b></p>)}</section></div></>}
+    {page==='reports'&&<><div className="admin-toolbar"><select aria-label="Report source" value={reportSource} onChange={event=>setReportSource(event.target.value)}>{['all','post','message','user','community','game'].map(item=><option key={item} value={item}>{item==='all'?'All sources':item}</option>)}</select><select aria-label="Report status" value={reportStatus} onChange={event=>setReportStatus(event.target.value)}>{['pending','resolved','dismissed','all'].map(item=><option key={item}>{item}</option>)}</select><button onClick={()=>void load()}>Refresh</button></div>{table(['Source','Report','Target','Submitted','Actions'],row=><><td>{str(row,'source')}</td><td><b>{str(row,'reason')}</b><small>{str(row,'excerpt')}</small></td><td>{str(row,'targetId')}</td><td>{date(row.createdAt)}</td><td className="admin-actions">{!row.status&&<><button onClick={()=>command('Dismiss report',`/admin/reports/${row.source}/${row.id}/decision`,'POST',{decision:'dismiss',reason:''})}>Dismiss</button>{['post','message','community'].includes(str(row,'source'))&&<button className="danger" onClick={()=>command('Remove reported content',`/admin/reports/${row.source}/${row.id}/decision`,'POST',{decision:'remove',reason:'',confirm:''},[],'REMOVE')}>Remove</button>}</>}{row.source==='post'&&<button onClick={()=>command('Reveal anonymous author',`/admin/posts/${row.targetId}/reveal-author`,'POST',{reason:''})}>Reveal author</button>}</td></>)}</>}
+    {page==='users'&&<><div className="admin-toolbar"><input placeholder="Search students" value={query} onChange={event=>setQuery(event.target.value)}/><select aria-label="Student status" value={userStatus} onChange={event=>setUserStatus(event.target.value)}>{['all','verified','unverified','suspended','banned'].map(item=><option key={item}>{item}</option>)}</select><select aria-label="Student role" value={userRole} onChange={event=>setUserRole(event.target.value)}>{['all','student','moderator','college_rep','tech_club_admin'].map(item=><option key={item}>{item}</option>)}</select><button onClick={()=>void load()}>Search</button></div>{table(['Student','Email','Role','Status','Actions'],row=><><td><b>{str(row,'visibleName')}</b><small>{str(row,'name')}</small></td><td>{str(row,'email')}</td><td>{str(row,'role')}</td><td>{row.bannedAt?'Banned':row.suspendedUntil&&new Date(String(row.suspendedUntil))>new Date()?'Suspended':row.verified?'Verified':'Unverified'}</td><td className="admin-actions"><button onClick={()=>command('Warn student',`/admin/users/${row.id}/action`,'POST',{action:'warn',reason:''})}>Warn</button><button onClick={()=>command('Suspend student',`/admin/users/${row.id}/action`,'POST',{action:'suspend',hours:24,reason:'',confirm:''},[{key:'hours',label:'Hours',type:'number'}],'SUSPEND')}>Suspend</button><button className="danger" onClick={()=>command('Ban student',`/admin/users/${row.id}/action`,'POST',{action:'ban',reason:'',confirm:''},[],'BAN')}>Ban</button><button onClick={()=>command('Restore student',`/admin/users/${row.id}/action`,'POST',{action:'restore',reason:''})}>Restore</button><button onClick={()=>command('Revoke sessions',`/admin/users/${row.id}/action`,'POST',{action:'revoke_sessions',reason:'',confirm:''},[],'REVOKE_SESSIONS')}>Revoke</button><button onClick={()=>command('Assign role',`/admin/users/${row.id}/action`,'POST',{action:'role',role:row.role,reason:''},[{key:'role',label:'Role',type:'select',options:['student','moderator','college_rep','tech_club_admin']}])}>Role</button><button onClick={()=>command('Set flair',`/admin/users/${row.id}/action`,'POST',{action:'flair',flair:row.flair??'',reason:''},[{key:'flair',label:'Flair'}])}>Flair</button><button onClick={()=>void showHistory(row)}>History</button></td></>)}</>}
+    {page==='games'&&<div className="admin-grid">{records.map(row=><article className="admin-card" key={str(row,'id')}><h2>{str(row,'name')||str(row,'id')}</h2><p>{str(row,'status')}</p><p>Availability: {row.enabled?'Enabled':'Disabled'}</p><p>Competitive: {row.competitive_enabled?'Enabled':'Disabled'}</p><div className="admin-actions"><button onClick={()=>command(row.enabled?'Disable game':'Enable game',`/admin/games/${row.id}`,'PATCH',{enabled:!row.enabled,reason:''})}>{row.enabled?'Disable':'Enable'}</button><button onClick={()=>command('Set competitive mode',`/admin/games/${row.id}`,'PATCH',{competitiveEnabled:!row.competitive_enabled,reason:''})}>Toggle competitive</button></div></article>)}</div>}
+    {page==='rooms'&&table(['Code','Game','Players','Status','Action'],row=><><td>{str(row,'code')}</td><td>{str(row,'gameId')}</td><td>{str(row,'players')}</td><td>{str(row,'status')}</td><td>{row.status==='waiting'&&<button onClick={()=>command('Close waiting room',`/admin/rooms/${row.code}/close`,'POST',{reason:'',confirm:''},[],'CLOSE')}>Close room</button>}</td></>)}
+    {page==='matches'&&<><div className="admin-toolbar"><button onClick={()=>void showRanking()}>Review Slither leaderboard</button></div>{table(['Match','Game','Status','Reports','Rankings'],row=><><td>{str(row,'roomCode')}<small>{date(row.startedAt)}</small></td><td>{str(row,'gameId')}</td><td>{str(row,'status')}</td><td>{str(row,'reports')}</td><td><button onClick={()=>command(row.excluded?'Restore rankings':'Exclude suspicious match',`/admin/matches/${row.id}/exclusion`,'POST',{excluded:!row.excluded,reason:'',confirm:''},[],'UPDATE')}>{row.excluded?'Restore':'Exclude'}</button></td></>)}</>}
+    {page==='communities'&&<><div className="admin-toolbar"><button className="admin-primary" onClick={()=>command('Create community','/admin/communities','POST',{slug:'',name:'',description:'',type:'custom',visibility:'public',rules:'',reason:''},[uuidField('slug','Slug'),uuidField('name','Name'),uuidField('description','Description'),{key:'type',label:'Type',type:'select',options:['custom','interest','technical']},{key:'visibility',label:'Visibility',type:'select',options:['public','private']},uuidField('rules','Rules')])}>Create community</button></div>{table(['Community','Type','Members','Status','Actions'],row=><><td><b>{str(row,'name')}</b><small>{str(row,'slug')}</small></td><td>{str(row,'type')}</td><td>{str(row,'members')}</td><td>{row.archivedAt?'Archived':'Active'}</td><td className="admin-actions"><button onClick={()=>command('Edit community',`/admin/communities/${row.id}`,'PATCH',{name:row.name,description:row.description??'',rules:row.rules??'',visibility:row.visibility,reason:''},[uuidField('name','Name'),uuidField('description','Description'),uuidField('rules','Rules'),{key:'visibility',label:'Visibility',type:'select',options:['public','private']}])}>Edit</button><button onClick={()=>command(row.archivedAt?'Restore community':'Archive community',`/admin/communities/${row.id}/archive`,'POST',{archived:!row.archivedAt,reason:'',confirm:''},[],'ARCHIVE')}>{row.archivedAt?'Restore':'Archive'}</button><button onClick={()=>command('Set community moderator',`/admin/communities/${row.id}/moderator`,'POST',{userId:'',role:'moderator',reason:''},[uuidField('userId','Member user ID'),{key:'role',label:'Role',type:'select',options:['member','moderator','admin']}])}>Moderator</button>{['branch','year','division'].includes(str(row,'type'))&&<button onClick={()=>command('Set academic eligibility',`/admin/communities/${row.id}/eligibility`,'POST',{userId:'',decision:'allow',reason:''},[uuidField('userId','Student user ID'),{key:'decision',label:'Decision',type:'select',options:['allow','deny']}])}>Eligibility</button>}<button onClick={()=>command('Pin announcement',`/admin/communities/${row.id}/pin`,'POST',{postId:'',pinned:true,reason:''},[uuidField('postId','Community post ID'),{key:'pinned',label:'Pin',type:'select',options:['true','false']}])}>Pin</button></td></>)}</>}
+    {page==='tournaments'&&<><div className="admin-toolbar"><button className="admin-primary" onClick={()=>command('Schedule tournament','/admin/tournaments','POST',{title:'',gameId:'slither',startsAt:'',maxEntrants:16,format:'single_elimination',notes:'',reason:''},[uuidField('title','Title'),{key:'gameId',label:'Game',type:'select',options:['slither','paperio','chess','tankwars']},{key:'startsAt',label:'Start time',type:'datetime-local'},{key:'maxEntrants',label:'Max entrants',type:'number'},{key:'format',label:'Format',type:'select',options:['single_elimination','round_robin']},uuidField('notes','Rules and notes')])}>Schedule tournament</button></div>{table(['Tournament','Game','Start','Entries','Status','Action'],row=><><td>{str(row,'title')}</td><td>{str(row,'gameId')}</td><td>{date(row.startsAt)}</td><td>{str(row,'entries')}</td><td>{str(row,'status')}</td><td>{['scheduled','open'].includes(str(row,'status'))&&<button onClick={()=>command('Update tournament',`/admin/tournaments/${row.id}`,'PATCH',{status:'open',reason:'',confirm:''},[{key:'status',label:'Status',type:'select',options:['scheduled','open','cancelled']}],'UPDATE')}>Update</button>}</td></>)}</>}
+    {page==='settings'&&<div className="admin-grid">{records.map(row=><article className="admin-card" key={str(row,'key')}><h2>{str(row,'key').replaceAll('_',' ')}</h2><p>{typeof row.value==='boolean'?(row.value?'Enabled':'Disabled'):String(row.value)}</p><button onClick={()=>command('Update '+str(row,'key'),`/admin/settings/${row.key}`,'PATCH',{value:row.value,reason:''},[{key:'value',label:'Value',type:typeof row.value==='boolean'?'select':typeof row.value==='number'?'number':'text',options:typeof row.value==='boolean'?['true','false']:undefined}])}>Configure</button></article>)}</div>}
+    {page==='audit'&&table(['When','Action','Target','Reason'],row=><><td>{date(row.createdAt)}</td><td>{str(row,'action')}</td><td>{str(row,'targetType')} / {str(row,'targetId')}</td><td>{str(row,'reason')}</td></>)}
+    {!busy&&page!=='overview'&&records.length===0&&<div className="admin-empty">No records found.</div>}
+    </main></div>
+    {history&&<div className="admin-overlay"><div className="admin-dialog" role="dialog" aria-modal="true" aria-label="Moderation history"><button className="admin-dialog-close" onClick={()=>setHistory(null)} aria-label="Close history"><X size={19}/></button><h2>Moderation history: {history.name}</h2><h3>Warnings</h3>{history.warnings.length?history.warnings.map((item,index)=><p key={index}>{date(item.createdAt)}: {str(item,'reason')}</p>):<p>No warnings.</p>}<h3>Actions</h3>{history.actions.length?history.actions.map((item,index)=><p key={index}>{date(item.createdAt)}: {str(item,'action')} - {str(item,'reason')}</p>):<p>No actions.</p>}</div></div>}
+    {ranking&&<div className="admin-overlay"><div className="admin-dialog" role="dialog" aria-modal="true" aria-label="Leaderboard"><button className="admin-dialog-close" onClick={()=>setRanking(null)} aria-label="Close leaderboard"><X size={19}/></button><h2>Slither leaderboard</h2>{ranking.map((row,index)=><p key={str(row,'id')}>{index+1}. {str(row,'visibleName')} - {str(row,'wins')} wins, {str(row,'score')} points</p>)}</div></div>}
+    {action&&<div className="admin-overlay"><div className="admin-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title"><button className="admin-dialog-close" onClick={()=>setAction(null)} aria-label="Close dialog"><X size={19}/></button><h2 id="admin-dialog-title"><AlertTriangle size={20}/>{action.title}</h2><form onSubmit={submit}>{action.fields?.map(field=><label key={field.key}>{field.label}{field.type==='select'?<select value={String(form[field.key]??'')} onChange={event=>change(field.key,event.target.value,field.type)}>{field.options?.map(option=><option key={option} value={option}>{option}</option>)}</select>:<input type={field.type??'text'} value={String(form[field.key]??'')} required onChange={event=>change(field.key,event.target.value,field.type)}/>}</label>)}{error&&<div className="admin-error" role="alert">{error}</div>}<div className="admin-dialog-actions"><button type="button" onClick={()=>setAction(null)}>Cancel</button><button className="admin-primary" disabled={busy}>{busy?'Saving...':'Confirm action'}</button></div></form></div></div>}
+  </div>;
+}
