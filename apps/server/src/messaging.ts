@@ -43,7 +43,7 @@ async function messageDetail(id:string,viewerId:string){
     FROM messages m LEFT JOIN users u ON u.id=m.sender_id WHERE m.id=$1 AND m.deleted_at IS NULL`,[id,viewerId]);return found.rows[0];
 }
 export async function createMessage(conversationId:string,userId:string,raw:unknown){
-  const member=await membership(conversationId,userId);if(!member)throw Error('CONVERSATION_FORBIDDEN');
+  const member=await membership(conversationId,userId);if(!member||member.kind==='direct'&&!member.otherId)throw Error('CONVERSATION_FORBIDDEN');
   const parsed=messageInput.safeParse(raw);if(!parsed.success)throw Error('INVALID_MESSAGE');const input=parsed.data;
   if(input.kind==='game_invite'){const room=await getRoom(input.roomCode.toUpperCase());if(!room||room.gameId!==input.gameId||!room.players.some(player=>player.id===userId))throw Error('INVALID_GAME_INVITE');}
   const client=await pool.connect();let id:string;

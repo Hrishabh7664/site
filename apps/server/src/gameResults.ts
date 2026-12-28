@@ -18,12 +18,17 @@ export async function recordMatchResult(input:ResultInput,serverId:string,existi
   if(match.game_id!==input.gameId||match.room_code!==input.roomCode||match.server_id!==serverId)throw new ResultError("MATCH_MISMATCH");
   if(match.status==="completed"){if(match.result_digest===digest){if(!existingClient)await client.query("COMMIT");return {idempotent:true};}throw new ResultError("RESULT_CONFLICT");}
   if(match.status!=="started")throw new ResultError("MATCH_INTERRUPTED");
-  const participants=await client.query("SELECT user_id FROM game_match_participants WHERE match_id=$1 ORDER BY user_id",[input.sessionId]);const expected=participants.rows.map(row=>String(row.user_id)).sort();const submitted=canonical.players.map(player=>player.userId);
-  if(expected.length!==submitted.length||expected.some((id,index)=>id!==submitted[index])||new Set(submitted).size!==submitted.length)throw new ResultError("PARTICIPANT_MISMATCH");
+  const participants=await client.query("SELECT user_id FROM game_match_participants WHERE match_id=$1 ORDER BY user_id FOR UPDATE",[input.sessionId]);
+  const expected=new Set<string>(participants.rows.map(row=>row.user_id));
+  const submitted=new Set(canonical.players.map(player=>player.userId));
+  const erased=[...submitted].filter(id=>!expected.has(id));
+  const deleted=erased.length?await client.query(`SELECT DISTINCT target_id FROM admin_audit
+    WHERE action='account_deletion' AND target_type='user' AND target_id=ANY($1::text[])`,[erased]):null;
+  if([...expected].some(id=>!submitted.has(id))||submitted.size!==canonical.players.length||(deleted?.rowCount??0)!==erased.length)throw new ResultError("PARTICIPANT_MISMATCH");
   const started=Date.parse(input.startedAt),ended=Date.parse(input.endedAt),created=Date.parse(match.started_at);
   if(!Number.isFinite(started)||!Number.isFinite(ended)||ended<started||started<created-30000||ended>Date.now()+30000)throw new ResultError("INVALID_MATCH_TIME");
   const winners=canonical.players.filter(player=>player.winner);
-  if(canonical.players.some(player=>player.rank>expected.length||player.winner&&player.rank!==1)||winners.length>1&&(match.game_id!=="tankwars"||match.mode!=="team"))throw new ResultError("INVALID_RANKING");
+  if(canonical.players.some(player=>player.rank>submitted.size||player.winner&&player.rank!==1)||winners.length>1&&(match.game_id!=="tankwars"||match.mode!=="team"))throw new ResultError("INVALID_RANKING");
   for(const player of canonical.players)await client.query("UPDATE game_match_participants SET score=$3,rank=$4,winner=$5 WHERE match_id=$1 AND user_id=$2",[input.sessionId,player.userId,player.score,player.rank,player.winner]);
   await client.query("UPDATE game_matches SET status='completed',ended_at=$2,result_digest=$3 WHERE id=$1",[input.sessionId,input.endedAt,digest]);
   if(!existingClient)await client.query("COMMIT");return {idempotent:false};

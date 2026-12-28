@@ -10,6 +10,7 @@ import { otpEmail } from './services/otpEmail.js';
 import { createWithGeneratedVisibleName, isVisibleNameConflict, realNameFromCollegeEmail } from './services/studentIdentity.js';
 import { autoJoinDefaults } from "./services/communityService.js";
 import {setting} from './platformPolicy.js';
+import {bannedEmailDigest,lockRegistrationEmail} from './services/deletedAccountBans.js';
 
 export const branches = ["it", "ce", "extc", "mech", "civil", "electrical", "aids", "ecs"] as const;
 const emailPattern = /^([a-z][a-z0-9]*)\.([a-z][a-z0-9]*)_([a-z]+)_(20\d{2})@([a-z0-9.-]+)$/;
@@ -107,14 +108,25 @@ export function authRoutes(app: FastifyInstance) {
     let userId: string;
     try {
       userId = await createWithGeneratedVisibleName(async visibleName => {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await lockRegistrationEmail(client,data.email);
+          const blocked = await client.query('SELECT 1 FROM deleted_account_bans WHERE email_digest=$1',[bannedEmailDigest(data.email)]);
+          if (blocked.rowCount) throw new Error('ACCOUNT_CONFLICT');
         const username = `student_${randomBytes(8).toString('hex')}`;
-        const result = await pool.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url,privacy_profile,flair)
+        const result = await client.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url,privacy_profile,flair)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'college',$11) RETURNING id`,
           [data.email, username, name, firstName, lastName??null, identity.branch, identity.admissionYear, passwordHash, visibleName, `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(username)}`,identity.kind==='campus_head'?'Campus Head':null]);
-        return result.rows[0].id as string;
+          await client.query('COMMIT');
+          return result.rows[0].id as string;
+        } catch (cause) {
+          await client.query('ROLLBACK');
+          throw cause;
+        } finally { client.release(); }
       });
     } catch (cause: any) {
-      if (cause?.code === '23505' && ['users_email_key', 'users_email_unique_idx'].includes(cause.constraint)) return error(reply, 409, 'ACCOUNT_CONFLICT', 'email');
+      if (cause?.message === 'ACCOUNT_CONFLICT' || cause?.code === '23505' && ['users_email_key', 'users_email_unique_idx'].includes(cause.constraint)) return error(reply, 409, 'ACCOUNT_CONFLICT', 'email');
       if (cause?.message === 'VISIBLE_NAME_UNAVAILABLE') return reply.code(503).send({ error: { code: 'VISIBLE_NAME_UNAVAILABLE', message: 'Could not create a unique visible name. Please try again.' } });
       throw cause;
     }

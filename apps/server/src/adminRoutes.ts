@@ -6,6 +6,8 @@ import {pool,redis} from './db/clients.js';
 import {guildMaster} from './adminSecurity.js';
 import {presenceSnapshot} from './services/roomService.js';
 import {settingKeys,validSetting} from './platformPolicy.js';
+import {deleteAccount,deleteContent,deletionReasons} from './services/permanentDeletion.js';
+import {drainMediaCleanup} from './services/mediaCleanup.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
 const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
@@ -33,6 +35,41 @@ const sourceTables={post:{table:'post_reports',column:'post_id'},message:{table:
 
 export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
   app.addHook('preHandler',async(request,reply)=>{const account=await guildMaster(app,request,reply);if(account)(request as FastifyRequest & {adminId:string}).adminId=account.id;});
+  const permanent = z.object({reason:z.enum(deletionReasons),confirm:z.literal('DELETE')}).strict();
+  app.delete('/content/:type/:id',async(request,reply)=>{
+    const target=z.object({type:z.enum(['post','comment','attachment']),id:uuid}).safeParse(request.params);
+    const body=permanent.safeParse(request.body);
+    if(!target.success||!body.success)return fail(reply,400,'DELETION_CONFIRMATION_REQUIRED');
+    const {type,id}=target.data;
+    const deleted=await transaction(async client=>{
+      if(!await deleteContent(client,type,id))return false;
+      await audit(client,adminId(request),'permanent_deletion',type,id,body.data.reason);
+      return true;
+    });
+    if(!deleted)return fail(reply,404,'CONTENT_NOT_FOUND');
+    void drainMediaCleanup().catch(()=>request.log.warn('Media cleanup will retry'));
+    return {ok:true};
+  });
+  app.delete('/users/:id',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id);
+    const body=permanent.safeParse(request.body);
+    if(!id.success||!body.success)return fail(reply,400,'DELETION_CONFIRMATION_REQUIRED');
+    const result=await transaction(async client=>{
+      const result=await deleteAccount(client,id.data);
+      if(result==='deleted')await audit(client,adminId(request),'account_deletion','user',id.data,body.data.reason);
+      return result;
+    });
+    if(result==='protected')return fail(reply,403,'GUILD_MASTER_PROTECTED');
+    if(result==='missing')return fail(reply,404,'USER_NOT_FOUND');
+    liveIO?.in(`user:${id.data}`).disconnectSockets(true);
+    try {
+      await redis.multi().set(`account:deleted:${id.data}`,'1','EX',3600).publish('guild:account-deleted',id.data).exec();
+    } catch {
+      request.log.warn('Could not deliver arcade account disconnect');
+    }
+    void drainMediaCleanup().catch(()=>request.log.warn('Media cleanup will retry'));
+    return {ok:true};
+  });
   app.get('/overview',async()=>{
     const [counts,presence,communityActivity,db,redisHealth,webHealth,gatewayHealth,gameHealth]=await Promise.all([
       pool.query(`SELECT
