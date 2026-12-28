@@ -343,6 +343,14 @@ Run `arcadeLive.integration.test.mjs` separately with
 `TEST_COLLEGE_DOMAIN=tsdcem.ac.in`. This can take about five minutes for
 the Tanks match to finish.
 
+Set `TEST_EMPTY_ROOMS=1` to run `emptyRooms.integration.test.mjs` from
+the development dependency image on the isolated network. The test checks
+room ownership and participant results in Redis and PostgreSQL. Waiting
+rooms and hosted matches expire after three seconds with no connected
+players. Starting a match without opening a game connection also expires
+it. The grace period starts when the server observes the disconnect.
+Match history labels an empty match **Abandoned** and awards no score or rank.
+
 ## Cross-machine testing
 
 Set `PUBLIC_URL` in `.env` to the host machine's reachable address, such as `http://192.168.1.10:8080`, then rebuild/restart the stack with `docker compose up --build`. Allow inbound TCP traffic on port 8080 on the host firewall. Devices on the same network should open that address; the web client uses the same public URL for REST and Socket.IO. For an internet test, use a publicly reachable HTTPS URL and configure TLS at the gateway/load balancer.

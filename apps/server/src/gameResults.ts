@@ -6,6 +6,17 @@ import type { Handoff } from "./services/roomService.js";
 export type ResultInput={sessionId:string;gameId:string;roomCode:string;startedAt:string;endedAt:string;status:"completed";players:Array<{userId:string;score:number;rank:number;winner:boolean}>};
 export class ResultError extends Error {constructor(readonly code:string){super(code);}}
 
+export async function recordAbandonedMatch(input:{sessionId:string;gameId:string;roomCode:string;endedAt:string},serverId:string) {
+  const updated=await pool.query(`UPDATE game_matches SET status='abandoned',ended_at=greatest(started_at,$5::timestamptz)
+    WHERE id=$1 AND game_id=$2 AND room_code=$3 AND server_id=$4 AND status='started' RETURNING id`,
+    [input.sessionId,input.gameId,input.roomCode,serverId,input.endedAt]);
+  if(updated.rowCount)return {idempotent:false};
+  const match=await pool.query('SELECT status FROM game_matches WHERE id=$1 AND game_id=$2 AND room_code=$3 AND server_id=$4',
+    [input.sessionId,input.gameId,input.roomCode,serverId]);
+  if(match.rows[0]?.status==='abandoned')return {idempotent:true};
+  throw new ResultError(match.rowCount?'RESULT_CONFLICT':'MATCH_NOT_FOUND');
+}
+
 export async function recordMatchStart(handoff:Handoff,existingClient?:PoolClient){const client=existingClient??await pool.connect();try{if(!existingClient)await client.query("BEGIN");
   await client.query("INSERT INTO game_matches(id,game_id,room_code,server_id,map,mode,status) VALUES($1,$2,$3,$4,$5,$6,'started')",[handoff.sessionId,handoff.gameId,handoff.roomCode,handoff.connection.serverId,handoff.config.map,handoff.config.mode]);
   for(const player of handoff.players)await client.query("INSERT INTO game_match_participants(match_id,user_id) VALUES($1,$2)",[handoff.sessionId,player.id]);
@@ -35,8 +46,21 @@ export async function recordMatchResult(input:ResultInput,serverId:string,existi
  }catch(error){if(!existingClient)await client.query("ROLLBACK");throw error;}finally{if(!existingClient)client.release();}}
 
 export async function interruptFailedMatches(){const matches=await pool.query("SELECT id,server_id,room_code FROM game_matches WHERE status='started' AND started_at<now()-interval '30 seconds' ORDER BY started_at LIMIT 50");let count=0;
- for(const match of matches.rows){if(await redis.exists(`game:pending-result:${match.id}`))continue;const raw=await redis.get(`gameserver:instance:${match.server_id}`),owner=await redis.get(`game:session:${match.id}:owner`);let bootId="";try{bootId=raw?String(JSON.parse(raw).bootId):"";}catch{}if(bootId&&owner===`${match.server_id}:${bootId}`)continue;
+ for(const match of matches.rows){const [raw,owner,pending]=await redis.mget(`gameserver:instance:${match.server_id}`,`game:session:${match.id}:owner`,`game:pending-result:${match.id}`);if(pending)continue;let bootId="";try{bootId=raw?String(JSON.parse(raw).bootId):"";}catch{}if(bootId&&owner===`${match.server_id}:${bootId}`)continue;
   const updated=await pool.query("UPDATE game_matches SET status='interrupted',ended_at=now() WHERE id=$1 AND status='started' RETURNING id",[match.id]);if(!updated.rowCount)continue;count++;
-  const players=await pool.query("SELECT user_id FROM game_match_participants WHERE match_id=$1",[match.id]);await redis.multi().del(`game:session:${match.id}:owner`,`game:handoff:${match.id}`,`room:${match.room_code}`,`room:${match.room_code}:members`).zrem(`gameserver:instance:${match.server_id}:rooms`,match.id).exec();
-  for(const player of players.rows)await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",1,`userRoom:${player.user_id}`,match.room_code);
+  await redis.eval(`local raw=redis.call('GET',KEYS[3])
+    if raw then
+      local room=cjson.decode(raw)
+      if room.sessionId==ARGV[1] then
+        redis.call('DEL',KEYS[3],KEYS[4])
+        for _,p in ipairs(room.players) do
+          local key='userRoom:'..p.id
+          if redis.call('GET',key)==room.code then redis.call('DEL',key) end
+        end
+      end
+    end
+    redis.call('DEL',KEYS[1],KEYS[2])
+    return redis.call('ZREM',KEYS[5],ARGV[1])`,5,
+    `game:session:${match.id}:owner`,`game:handoff:${match.id}`,`room:${match.room_code}`,`room:${match.room_code}:members`,
+    `gameserver:instance:${match.server_id}:rooms`,match.id);
  }return count;}

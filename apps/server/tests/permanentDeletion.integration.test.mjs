@@ -70,14 +70,26 @@ test('Guild Master deletion preserves shared data and permits fresh verified reg
   assert.equal((await call(`/posts/${post.data.id}`,'GET',b.token)).status,404);
   assert.equal((await fetch(`${base}/api/media/${asset}`,{headers:{authorization:`Bearer ${a.token}`}})).status,404);
   assert.equal((await call(`/admin/content/attachment/${standalone}`,'DELETE',admin,reason)).status,200);
-  const lobby=io(base,{auth:{token:a.token},transports:['websocket'],reconnection:false});
+  const waiting=await call('/rooms','POST',a.token,{gameId:'slither',map:'Arena 1',mode:'ffa',visibility:'private',maxPlayers:2});
+  assert.equal(waiting.status,200);
+  const started=await call(`/rooms/${waiting.data.code}/start`,'POST',a.token,{});
+  assert.equal(started.status,200);
+  const lobby=io(base,{auth:{token:a.token},transports:['websocket'],reconnection:false,autoConnect:false});
+  const game=io(base,{path:started.data.connection.socketPath,auth:{token:a.token,sessionId:started.data.sessionId},
+    transports:['websocket'],reconnection:false,autoConnect:false});
   try {
-    await once(lobby,'connect',{signal:AbortSignal.timeout(5000)});
+    const connected=once(lobby,'connect',{signal:AbortSignal.timeout(5000)});
+    const snapshot=once(game,'game:snapshot',{signal:AbortSignal.timeout(5000)});
+    lobby.connect();
+    game.connect();
+    await Promise.all([connected,snapshot]);
     const disconnected=once(lobby,'disconnect',{signal:AbortSignal.timeout(5000)});
-    void disconnected.catch(()=>{});
+    const gameDisconnected=once(game,'disconnect',{signal:AbortSignal.timeout(5000)});
+    const disconnectedFromBoth=Promise.all([disconnected,gameDisconnected]);
+    void disconnectedFromBoth.catch(()=>{});
     assert.equal((await call(`/admin/users/${a.user.id}`,'DELETE',admin,reason)).status,200);
-    await disconnected;
-  } finally { lobby.disconnect(); }
+    await disconnectedFromBoth;
+  } finally { lobby.disconnect();game.disconnect(); }
   assert.equal((await call('/me','GET',a.token)).status,401);
   assert.deepEqual((await call(thread,'GET',b.token)).data.items.map(row=>row.body),['Preserve this message']);
   assert.equal((await call(thread,'POST',b.token,{kind:'text',body:'This direct thread is now closed'})).status,403);

@@ -21,11 +21,11 @@ import { discoveryRoutes } from "./discovery.js";
 import { techHubRoutes } from "./techHub.js";
 import { notificationRoutes, setNotificationIO } from "./notifications.js";
 import { drainMediaCleanup } from "./services/mediaCleanup.js";
-import { recordMatchResult, ResultError, interruptFailedMatches } from "./gameResults.js";
+import { recordAbandonedMatch, recordMatchResult, ResultError, interruptFailedMatches } from "./gameResults.js";
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
-import { availableGames,createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
+import { availableGames,createRoom, expireEmptyWaitingRooms, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, reconcileWaitingPlayer, recoverWaitingRoomDeadlines, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
 
 // The only public ingress is one Nginx hop; use the client IP it appends for auth limits.
 const app=Fastify({logger:true,trustProxy:(_address,hop)=>hop===0});
@@ -67,11 +67,18 @@ app.post("/api/internal/game/admit",async(req,reply)=>{
   const handoff=JSON.parse(raw) as {players:Array<{id:string}>};if(!handoff.players.some(p=>p.id===account.id))return reply.code(403).send({error:{code:"FORBIDDEN"}});
   return {userId:account.id,handoff};
 });
-const resultSchema=z.object({sessionId:z.string().uuid(),gameId:z.enum(["slither","paperio","chess","tankwars"]),roomCode:z.string().min(6).max(6),startedAt:z.iso.datetime(),endedAt:z.iso.datetime(),status:z.literal("completed"),players:z.array(z.object({userId:z.string().uuid(),score:z.number().finite().min(0).max(1000000),rank:z.number().int().min(1).max(40),winner:z.boolean()}).strict()).min(1).max(40)}).strict();
+const resultBase=z.object({sessionId:z.string().uuid(),gameId:z.enum(["slither","paperio","chess","tankwars"]),roomCode:z.string().length(6),startedAt:z.iso.datetime(),endedAt:z.iso.datetime()});
+const resultSchema=z.discriminatedUnion('status',[
+  resultBase.extend({status:z.literal('completed'),players:z.array(z.object({userId:z.string().uuid(),score:z.number().finite().min(0).max(1000000),rank:z.number().int().min(1).max(40),winner:z.boolean()}).strict()).min(1).max(40)}).strict(),
+  resultBase.extend({status:z.literal('abandoned'),players:z.array(z.never()).length(0)}).strict()
+]);
 app.post("/api/internal/game/result",async(req,reply)=>{if(!validGameSecret(req.headers["x-game-internal-secret"]))return reply.code(403).send({error:{code:"FORBIDDEN"}});
   const serverId=req.headers["x-game-server-id"];if(typeof serverId!=="string"||serverId.length>100)return reply.code(400).send({error:{code:"INVALID_SERVER"}});
   const parsed=resultSchema.safeParse(req.body);if(!parsed.success)return reply.code(400).send({error:{code:"INVALID_RESULT"}});
-  try{return {ok:true,...await recordMatchResult(parsed.data,serverId)};}catch(error){if(error instanceof ResultError){const status=error.code==="MATCH_NOT_FOUND"?404:error.code==="RESULT_CONFLICT"||error.code==="MATCH_INTERRUPTED"?409:422;return reply.code(status).send({error:{code:error.code}});}throw error;}
+  try{
+    const result=parsed.data.status==='abandoned'?await recordAbandonedMatch(parsed.data,serverId):await recordMatchResult(parsed.data,serverId);
+    return {ok:true,...result};
+  }catch(error){if(error instanceof ResultError){const status=error.code==="MATCH_NOT_FOUND"?404:error.code==="RESULT_CONFLICT"||error.code==="MATCH_INTERRUPTED"?409:422;return reply.code(status).send({error:{code:error.code}});}throw error;}
 });
 app.get("/api/matches",auth,async(req:AuthRequest,reply)=>{const parsed=z.object({cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(50).default(20)}).safeParse(req.query);if(!parsed.success)return reply.code(400).send({error:{code:"INVALID_QUERY"}});
   let time:string|null=null,id:string|null=null;if(parsed.data.cursor){try{const [partTime,partId]=Buffer.from(parsed.data.cursor,"base64url").toString().split("|");if(!partTime||!partId||!Number.isFinite(Date.parse(partTime))||!z.string().uuid().safeParse(partId).success)throw new Error();time=partTime;id=partId;}catch{return reply.code(400).send({error:{code:"INVALID_CURSOR"}});}}
@@ -102,19 +109,74 @@ app.post("/api/session/result",auth,async(_req,reply)=>reply.code(403).send({err
 app.setErrorHandler((error,_req,reply)=>{app.log.error(error);const issue=error as {statusCode?:number;message?:string};const status=issue.statusCode&&issue.statusCode>=400&&issue.statusCode<500?issue.statusCode:500;reply.code(status).send({error:{code:status===500?"INTERNAL_ERROR":"INVALID_REQUEST",message:status===500?"Something went wrong.":issue.message}});});
 
 await redis.del('presence:users','presence:arcade');
+await recoverWaitingRoomDeadlines();
 const userSockets=new Map<string,Set<string>>(),arcadeSockets=new Map<string,Set<string>>(); let presenceTimer:NodeJS.Timeout|undefined;
 async function broadcastPresence(){clearTimeout(presenceTimer);presenceTimer=setTimeout(()=>{void presenceSnapshot().then(value=>io.emit('presence:update',value)).catch(()=>{});},500);}
-async function leaveArcade(userId:string,socketId:string){const active=arcadeSockets.get(userId);active?.delete(socketId);if(active&&!active.size){arcadeSockets.delete(userId);await redis.srem('presence:arcade',userId);await broadcastPresence();}}
+const roomUpdates=redis.duplicate();
+roomUpdates.on('message',(_channel,raw)=>{
+  try{
+    const {code,gameId,reason}=JSON.parse(raw);
+    io.to(`room:${code}`).emit('room:closed',{code,reason});
+    io.emit('room:removed',{code,gameId});
+    void broadcastPresence();
+  }catch{}
+});
+await roomUpdates.subscribe('guild:room-closed');
+let sweepingRooms=false;
+const roomExpiryTimer=setInterval(()=>{
+  if(sweepingRooms)return;
+  sweepingRooms=true;
+  void expireEmptyWaitingRooms().then(closed=>{if(closed)void broadcastPresence();})
+    .catch(()=>app.log.warn('Waiting room cleanup will retry'))
+    .finally(()=>{sweepingRooms=false;});
+},250);
+roomExpiryTimer.unref();
+app.addHook('onClose',async()=>{clearInterval(roomExpiryTimer);roomUpdates.disconnect();});
+async function leaveArcade(userId:string,socketId:string){
+  const active=arcadeSockets.get(userId);
+  if(!active?.delete(socketId)||active.size)return;
+  arcadeSockets.delete(userId);
+  await redis.srem('presence:arcade',userId);
+  await leaveCurrent(userId,'disconnected');
+  await broadcastPresence();
+}
 io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id?:string;sub?:string;jti:string}>(token);const result=await pool.query('SELECT id,(\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username,name,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users WHERE id=$1 AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now()) AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions WHERE id=$2 AND user_id=users.id AND revoked_at IS NULL AND expires_at>now())',[claims.id??claims.sub,claims.jti]);const account=result.rows[0];if(!account?.name||!account?.displayName)throw new Error();delete account.name;socket.data.user=account as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
-io.on("connection",async socket=>{const user=socket.data.user as PlayerSummary;socket.join(`user:${user.id}`);const sockets=userSockets.get(user.id)??new Set<string>();sockets.add(socket.id);userSockets.set(user.id,sockets);if(sockets.size===1){await redis.multi().sadd("presence:users",user.id).expire("presence:users",86400).exec();await emitMemberPresence(user.id,true);}await broadcastPresence();
- socket.on('arcade:enter',async()=>{const active=arcadeSockets.get(user.id)??new Set<string>();active.add(socket.id);arcadeSockets.set(user.id,active);if(active.size===1)await redis.sadd('presence:arcade',user.id);await broadcastPresence();});
+io.on("connection",socket=>{const user=socket.data.user as PlayerSummary;socket.join(`user:${user.id}`);const sockets=userSockets.get(user.id)??new Set<string>();sockets.add(socket.id);userSockets.set(user.id,sockets);
+ if(sockets.size===1)void (async()=>{
+   await redis.multi().sadd('presence:users',user.id).expire('presence:users',86400).exec();
+   await emitMemberPresence(user.id,true);
+   await broadcastPresence();
+ })().catch(()=>app.log.warn('Connection presence update failed'));
+ socket.on('arcade:enter',async()=>{
+   const active=arcadeSockets.get(user.id)??new Set<string>();
+   if(active.has(socket.id))return;
+   active.add(socket.id);arcadeSockets.set(user.id,active);
+   if(active.size===1){
+     await redis.eval(`redis.call('SADD',KEYS[1],ARGV[1])
+       local code=redis.call('GET','userRoom:'..ARGV[1])
+       if code then redis.call('ZREM',KEYS[2],code) end
+       return 1`,2,'presence:arcade','lobby:empty-deadlines',user.id);
+     await reconcileWaitingPlayer(user.id);
+   }
+   await broadcastPresence();
+ });
  socket.on('arcade:leave',async()=>leaveArcade(user.id,socket.id));
  socket.on("conversation:subscribe",async({conversationId}:{conversationId:string},ack?: (value:unknown)=>void)=>{if(!await membership(String(conversationId),user.id)){ack?.({ok:false,error:"CONVERSATION_FORBIDDEN"});return;}socket.join(`conversation:${conversationId}`);ack?.({ok:true});});
  socket.on("conversation:unsubscribe",({conversationId}:{conversationId:string})=>socket.leave(`conversation:${String(conversationId)}`));
  socket.on("message:send",async({conversationId,message}:{conversationId:string;message:unknown},ack?: (value:unknown)=>void)=>{try{if(!(await setting('messaging_enabled'))){ack?.({ok:false,error:'MESSAGING_DISABLED'});return;}const created=await createMessage(String(conversationId),user.id,message);ack?.({ok:true,message:created});}catch(cause){ack?.({ok:false,error:(cause as Error).message});}});
  socket.on("message:typing",async({conversationId,active}:{conversationId:string;active:boolean},ack?: (value:unknown)=>void)=>{const ok=await emitTyping(String(conversationId),user.id,active===true);ack?.({ok});});
  socket.on("room:subscribe",async({code}:{code:string})=>{const room=await getRoom(String(code).toUpperCase());if(!room?.players.some(p=>p.id===user.id))return;socket.join(`room:${room.code}`);socket.emit("room:state",room);});socket.on("room:unsubscribe",({code}:{code:string})=>socket.leave(`room:${String(code).toUpperCase()}`));
- socket.on("disconnect",async()=>{await leaveArcade(user.id,socket.id);const current=userSockets.get(user.id);current?.delete(socket.id);if(!current?.size){userSockets.delete(user.id);await redis.srem("presence:users",user.id);await emitMemberPresence(user.id,false);await leaveCurrent(user.id);}await broadcastPresence();});
+ socket.on("disconnect",async()=>{
+   const current=userSockets.get(user.id);current?.delete(socket.id);
+   const arcadeLeave=leaveArcade(user.id,socket.id);
+   if(!current?.size){
+     userSockets.delete(user.id);
+     await redis.srem("presence:users",user.id);
+     await emitMemberPresence(user.id,false);
+   }
+   await arcadeLeave;
+   await broadcastPresence();
+ });
 });
 const presenceInterval=setInterval(()=>{void broadcastPresence();},5000);presenceInterval.unref();app.addHook('onClose',async()=>{clearInterval(presenceInterval);clearTimeout(presenceTimer);});
 const cleanupTimer=setInterval(()=>{void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));},60*60*1000);
