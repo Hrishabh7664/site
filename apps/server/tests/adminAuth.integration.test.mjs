@@ -15,6 +15,12 @@ test('student sessions cannot enter admin routes and Gmail cannot enroll as stud
     await pool.query(`INSERT INTO users(id,username,name,visible_name,avatar_url,email,branch,admission_year,email_verified_at)
       VALUES($1,$2,'Admin Gate Test',$3,'',$4,'it',2025,now())`,[id,`admin_gate_${suffix}`,`AdminGate${suffix}`,`admin-gate-${suffix}@example.invalid`]);
     await pool.query("INSERT INTO user_sessions(id,user_id,family_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,'test',now()+interval '1 hour')",[sessionId,id,randomUUID()]);
+    const auditClient=await pool.connect();
+    try{
+      await auditClient.query('BEGIN');
+      const audit=await auditClient.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,reason) VALUES($1,'password_reset','user',$2,'Verified mailbox recovery test') RETURNING id",[id,id]);
+      assert.equal(audit.rowCount,1);
+    }finally{await auditClient.query('ROLLBACK');auditClient.release();}
     const token=app.jwt.sign({id,jti:sessionId});
     const denied=await fetch(`${base}/api/admin/me`,{headers:{authorization:`Bearer ${token}`}});assert.equal(denied.status,403);
     const guarded=[

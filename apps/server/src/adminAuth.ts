@@ -61,7 +61,7 @@ export function adminAuthRoutes(app:FastifyInstance){
       if(!id||!await consumeAdminCode(client,id,'reset_password',input.data.code)){await client.query('COMMIT');return reply.code(400).send(invalid);}
       await client.query('UPDATE users SET password_hash=$2 WHERE id=$1',[id,await digest(input.data.password)]);
       await client.query('UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[id]);
-      await client.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,reason) VALUES($1,'password_reset','user',$1,'Verified Guild Master mailbox recovery')",[id]);
+      await client.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,reason) VALUES($1,'password_reset','user',$2,'Verified Guild Master mailbox recovery')",[id,id]);
       await client.query('COMMIT');return {ok:true};
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   });
