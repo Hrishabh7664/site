@@ -33,3 +33,20 @@ test('dashboard navigation and controls use administrator APIs',async({page})=>{
   await page.getByRole('button',{name:'Confirm action'}).click();
   await expect.poll(()=>changed).toBe(true);
 });
+
+test('verified owner can set a lasting password with an emailed code',async({page})=>{
+  await page.route('**/api/admin/auth/password-reset/request',route=>route.fulfill({status:202,json:{ok:true}}));
+  let completed=false;
+  await page.route('**/api/admin/auth/password-reset/complete',async route=>{
+    expect(route.request().postDataJSON()).toMatchObject({email:'guild3935@gmail.com',code:'123456',password:'new-long-test-password'});
+    completed=true;await route.fulfill({json:{ok:true}});
+  });
+  await page.goto('/admin/login');
+  await page.getByRole('button',{name:'Set or reset password'}).click();
+  await expect(page.getByRole('heading',{name:'Set your password'})).toBeVisible();
+  await page.getByLabel('New password (16 characters minimum)').fill('new-long-test-password');
+  await page.getByLabel('Six-digit email code').fill('123456');
+  await page.getByRole('button',{name:'Save password'}).click();
+  await expect.poll(()=>completed).toBe(true);
+  await expect(page.getByRole('heading',{name:'Administrator sign-in'})).toBeVisible();
+});

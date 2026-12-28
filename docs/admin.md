@@ -8,6 +8,8 @@ Put a unique password of at least 16 characters in the ignored local `.env.admin
 
 Admin login uses `POST /api/admin/auth/login` with email and password, then `POST /api/admin/auth/confirm` with the email code. Codes are HMAC-hashed in PostgreSQL, expire after five minutes, have a 60-second resend cooldown and at most five attempts. Login and confirmation have per-IP limits. The existing short access token, revocable session row, and HTTP-only refresh cookie are reused. An unverified admin cannot sign in.
 
+After mailbox verification, the account owner can choose a lasting password from `/admin/login` using **Set or reset password**. The backend sends a separate recovery code to the designated mailbox, requires that code plus a new password of at least 16 characters, hashes it with Argon2id, revokes existing sessions and audits the change. The bootstrap password in `.env.admin` is only needed until the owner has set a new password.
+
 ## Portal and API
 
 Open `/admin/login` for password plus emailed sign-in code, then `/admin` for the dashboard. The portal uses the existing revocable session and never accepts a student session for administration. Every `/api/admin/*` management route checks the designated verified account in PostgreSQL. A reason is required for every mutation; destructive actions require a typed confirmation. Audit records persist in `admin_audit`.

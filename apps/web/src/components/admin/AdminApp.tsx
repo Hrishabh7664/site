@@ -22,7 +22,7 @@ const uuidField=(key:string,label:string):Field=>({key,label});
 
 export default function AdminApp(){
   const [authorized,setAuthorized]=useState<boolean|null>(null);
-  const [loginStep,setLoginStep]=useState<'credentials'|'bootstrap'|'code'>('credentials');
+  const [loginStep,setLoginStep]=useState<'credentials'|'bootstrap'|'code'|'reset'>('credentials');
   const [password,setPassword]=useState(''),[code,setCode]=useState('');
   const [page,setPage]=useState<Page>('overview'),[menu,setMenu]=useState(false);
   const [records,setRecords]=useState<Row[]>([]),[overview,setOverview]=useState<Row>({});
@@ -57,6 +57,9 @@ export default function AdminApp(){
       }else if(loginStep==='bootstrap'){
         await request('/admin/auth/verify-email',{method:'POST',body:JSON.stringify({email:adminEmail,code})});
         setCode('');setLoginStep('credentials');setNotice('Email verified. Sign in to receive a new code.');
+      }else if(loginStep==='reset'){
+        await request('/admin/auth/password-reset/complete',{method:'POST',body:JSON.stringify({email:adminEmail,code,password})});
+        setCode('');setPassword('');setLoginStep('credentials');setNotice('Password saved. Sign in with your new password.');
       }else{
         const result=await request<{token:string}>('/admin/auth/confirm',{method:'POST',body:JSON.stringify({email:adminEmail,code})});
         localStorage.setItem(tokenKey,result.token);setCode('');setAuthorized(true);window.history.replaceState(null,'','/admin');
@@ -68,6 +71,13 @@ export default function AdminApp(){
     try{
       await request('/admin/auth/verify-email/resend',{method:'POST',body:JSON.stringify({email:adminEmail,password})});
       setPassword('');setNotice('A fresh setup code was sent to the Guild Master mailbox.');
+    }catch(cause){setError((cause as Error).message);}finally{setBusy(false);}
+  }
+  async function requestReset(){
+    setBusy(true);setError('');setNotice('');
+    try{
+      await request('/admin/auth/password-reset/request',{method:'POST',body:JSON.stringify({email:adminEmail})});
+      setLoginStep('reset');setNotice('A password setup code was sent to the Guild Master mailbox.');
     }catch(cause){setError((cause as Error).message);}finally{setBusy(false);}
   }
   function open(next:Action){setAction(next);setForm({...next.body});setError('');}
@@ -103,7 +113,20 @@ export default function AdminApp(){
     <div className="admin-table-wrap"><table><thead><tr>{headers.map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{records.map((row,index)=><tr key={str(row,'id')||str(row,'key')||index}>{cells(row)}</tr>)}</tbody></table></div>
   );
   if(authorized===null)return <main className="admin-wait" role="status">Checking administrator session...</main>;
-  if(!authorized)return <main className="admin-login"><section className="admin-login-card"><div className="admin-mark"><Shield size={24}/> Guild Master</div><h1>{loginStep==='bootstrap'?'Verify the administrator mailbox':loginStep==='code'?'Confirm sign-in':'Administrator sign-in'}</h1><p>Restricted to the verified Guild Master account. A new email code is required for each sign-in.</p><form onSubmit={login}><label>Email<input value={adminEmail} disabled/></label>{loginStep==='credentials'?<label>Password<input type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} required/></label>:<label>Six-digit email code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" value={code} onChange={event=>setCode(event.target.value)} required/></label>}{error&&<div className="admin-error" role="alert">{error}</div>}{notice&&<p role="status">{notice}</p>}<button className="admin-primary" disabled={busy}>{busy?'Working...':loginStep==='credentials'?'Send sign-in code':loginStep==='bootstrap'?'Verify email':'Open dashboard'}</button></form>{loginStep==="bootstrap"&&<form onSubmit={resend}><label>Bootstrap password for a new code<input type="password" value={password} onChange={event=>setPassword(event.target.value)} required/></label><button type="submit" disabled={busy}>Resend setup code</button></form>}<div className="admin-login-links">{loginStep==='credentials'?<button onClick={()=>setLoginStep('bootstrap')}>First-time email verification</button>:<button onClick={()=>setLoginStep('credentials')}>Back to sign-in</button>}</div></section></main>;
+  if(!authorized)return <main className="admin-login"><section className="admin-login-card">
+    <div className="admin-mark"><Shield size={24}/> Guild Master</div>
+    <h1>{loginStep==='bootstrap'?'Verify the administrator mailbox':loginStep==='reset'?'Set your password':loginStep==='code'?'Confirm sign-in':'Administrator sign-in'}</h1>
+    <p>Restricted to the verified Guild Master account. A new email code is required for each sign-in.</p>
+    <form onSubmit={login}>
+      <label>Email<input value={adminEmail} disabled/></label>
+      {(loginStep==='credentials'||loginStep==='reset')&&<label>{loginStep==='reset'?'New password (16 characters minimum)':'Password'}<input type="password" minLength={loginStep==='reset'?16:undefined} autoComplete={loginStep==='reset'?'new-password':'current-password'} value={password} onChange={event=>setPassword(event.target.value)} required/></label>}
+      {loginStep!=='credentials'&&<label>Six-digit email code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" value={code} onChange={event=>setCode(event.target.value)} required/></label>}
+      {error&&<div className="admin-error" role="alert">{error}</div>}{notice&&<p role="status">{notice}</p>}
+      <button className="admin-primary" disabled={busy}>{busy?'Working...':loginStep==='credentials'?'Send sign-in code':loginStep==='bootstrap'?'Verify email':loginStep==='reset'?'Save password':'Open dashboard'}</button>
+    </form>
+    {loginStep==='bootstrap'&&<form onSubmit={resend}><label>Bootstrap password for a new code<input type="password" value={password} onChange={event=>setPassword(event.target.value)} required/></label><button type="submit" disabled={busy}>Resend setup code</button></form>}
+    <div className="admin-login-links">{loginStep==='credentials'?<><button onClick={()=>setLoginStep('bootstrap')}>First-time email verification</button><button onClick={()=>void requestReset()}>Set or reset password</button></>:<button onClick={()=>setLoginStep('credentials')}>Back to sign-in</button>}</div>
+  </section></main>;
   return <div className="admin-layout">
     <aside className={`admin-side ${menu?'open':''}`}><div className="admin-brand"><Shield size={24}/><span>Guild Master</span><button className="admin-side-close" onClick={()=>setMenu(false)} aria-label="Close menu"><X size={18}/></button></div><p className="admin-caption">PLATFORM CONTROL</p><nav>{pages.map(({key,label,icon:Icon})=><button key={key} className={page===key?'active':''} onClick={()=>{setPage(key);setMenu(false);}}><Icon size={18}/>{label}</button>)}</nav><button className="admin-signout" onClick={signOut}><LogOut size={17}/> Sign out</button></aside>
     <div className="admin-main"><header className="admin-top"><button className="admin-menu" onClick={()=>setMenu(true)} aria-label="Open menu"><Menu/></button><div><span>Administration</span><h1>{pages.find(item=>item.key===page)?.label}</h1></div><strong>Guild Master <Shield size={14}/></strong></header>

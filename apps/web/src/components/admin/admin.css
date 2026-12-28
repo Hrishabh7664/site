@@ -56,7 +56,7 @@
 .admin-login label,.admin-dialog label{display:grid;gap:6px;color:#d9d0d6;font-size:13px}
 .admin-login input,.admin-dialog input,.admin-dialog select{width:100%;box-sizing:border-box}
 .admin-login .admin-primary{padding:12px;border-radius:9px}
-.admin-login-links{display:flex;gap:10px;margin-top:16px}
+.admin-login-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
 .admin-login-links button{background:transparent;border:0;padding:0}
 .admin-overlay{position:fixed;inset:0;background:#07070bd9;display:grid;place-items:center;padding:16px;z-index:1000}
 .admin-dialog{background:#24232c;border:1px solid #80604c;border-radius:16px;padding:25px;width:min(100%,480px);max-height:90vh;overflow:auto;position:relative}

@@ -7,7 +7,7 @@ import {session} from './auth.js';
 import {mailer} from './services/mailer.js';
 
 export const GUILD_MASTER_EMAIL='guild3935@gmail.com';
-type Purpose='bootstrap'|'login';
+type Purpose='bootstrap'|'login'|'reset_password';
 const secret=challengeSecret||jwtSecret;
 export const adminCodeHash=(id:string,purpose:Purpose,code:string)=>createHmac('sha256',secret).update(`guild-admin:${id}:${purpose}:${code}`).digest('hex');
 const rateKey=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -21,7 +21,7 @@ export async function sendAdminCode(id:string,purpose:Purpose){
     if(recent.rowCount){await client.query('ROLLBACK');return false;}
     const code=String(randomInt(0,1000000)).padStart(6,'0');
     const created=await client.query("INSERT INTO admin_challenges(user_id,purpose,code_hash,expires_at) VALUES($1,$2,$3,now()+interval '5 minutes') RETURNING id",[id,purpose,adminCodeHash(id,purpose,code)]);
-    await mailer.send(GUILD_MASTER_EMAIL,purpose==='bootstrap'?'Verify your Guild Master account':'Guild Master login code',
+    await mailer.send(GUILD_MASTER_EMAIL,purpose==='bootstrap'?'Verify your Guild Master account':purpose==='reset_password'?'Reset your Guild Master password':'Guild Master login code',
       `Your Guild Master code is ${code}. It expires in 5 minutes. Never share it. Ignore this message if you did not request it.`,
       `<h1>Guild Master</h1><p>Your code is <strong>${code}</strong>.</p><p>It expires in 5 minutes. Never share it. Ignore this message if you did not request it.</p>`);
     await client.query('UPDATE admin_challenges SET consumed_at=now() WHERE user_id=$1 AND purpose=$2 AND id<>$3 AND consumed_at IS NULL',[id,purpose,created.rows[0].id]);
