@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { pool, redis } from '../dist/db/clients.js';
+
+after(async()=>{redis.disconnect();await pool.end();});
 
 test('self-reported SGPA requires a valid value and semester', {skip:!process.env.TEST_PROFILE_SGPA}, async () => {
   const client=await pool.connect();
   try {
     await client.query('BEGIN');
-    const found=await client.query('SELECT id FROM users ORDER BY id LIMIT 1');
+    const found=await client.query('SELECT id FROM users WHERE branch IS NOT NULL AND admission_year IS NOT NULL ORDER BY id LIMIT 1');
     assert.equal(found.rows.length,1);
     const id=found.rows[0].id;
     await client.query('UPDATE users SET latest_sgpa=9.25,latest_sgpa_semester=3 WHERE id=$1',[id]);
@@ -18,6 +20,6 @@ test('self-reported SGPA requires a valid value and semester', {skip:!process.en
       await client.query('ROLLBACK TO SAVEPOINT invalid_sgpa');
     }
   } finally {
-    await client.query('ROLLBACK');client.release();await pool.end();redis.disconnect();
+    await client.query('ROLLBACK');client.release();
   }
 });

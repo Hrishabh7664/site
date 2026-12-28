@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {test} from 'node:test';
+import {after,test} from 'node:test';
 import Fastify from 'fastify';
 import jwt from '@fastify/jwt';
 import {pool,redis} from '../dist/db/clients.js';
@@ -12,6 +12,8 @@ function connect(token){return new Promise((resolve,reject)=>{const ws=new WebSo
   ws.onmessage=event=>{const packet=String(event.data);if(packet.startsWith('0'))ws.send(`40${JSON.stringify({token})}`);else if(packet==='2')ws.send('3');else if(packet.startsWith('40')){clearTimeout(timer);resolve(ws);}else if(packet.startsWith('44')){clearTimeout(timer);reject(Error('Socket rejected'));}};
   ws.onerror=()=>{clearTimeout(timer);reject(Error('Socket failed'));};
 });}
+
+after(async()=>{redis.disconnect();await pool.end();});
 
 test('multiple sockets count one student and arcade presence clears on disconnect', {skip:!process.env.TEST_PRESENCE_SOCKETS},async()=>{
   const app=Fastify();await app.register(jwt,{secret:process.env.JWT_SECRET??'development-only-change-me'});
@@ -28,5 +30,5 @@ test('multiple sockets count one student and arcade presence clears on disconnec
     sockets[0].close();await new Promise(resolve=>setTimeout(resolve,300));
     const oneTab=await snapshot(token);assert.equal(oneTab.totalOnline,baseline.totalOnline+1);assert.equal(oneTab.arcadeOnline,baseline.arcadeOnline+1);
     sockets[1].close();await until(()=>snapshot(token),value=>value.arcadeOnline===baseline.arcadeOnline&&value.totalOnline===baseline.totalOnline);
-  }finally{for(const ws of sockets)ws.close();await pool.query('DELETE FROM users WHERE id=$1',[id]);await app.close();await pool.end();redis.disconnect();}
+  }finally{for(const ws of sockets)ws.close();await pool.query('DELETE FROM users WHERE id=$1',[id]);await app.close();}
 });

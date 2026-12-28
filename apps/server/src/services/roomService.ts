@@ -38,6 +38,27 @@ const leaveScript=`local raw=redis.call('GET',KEYS[1]); if not raw then return '
 export async function leaveRoom(code: string, userId: string) {const room=await getRoom(code.toUpperCase());if(!room)return {ok:true};const raw=await redis.eval(leaveScript,5,key(room.code),`${key(room.code)}:members`,`userRoom:${userId}`,`game:${room.gameId}:rooms`,`quickmatch:${room.gameId}`,userId,String(ttl)) as string;
  if(raw==="EMPTY"){io?.to(`room:${room.code}`).emit("room:closed",{code:room.code,reason:"empty"});io?.emit("room:removed",{code:room.code,gameId:room.gameId});}else if(raw!=="MISSING"&&raw!=="STARTED"&&raw!=="UNCHANGED"){io?.to(`room:${room.code}`).emit("room:state",JSON.parse(raw));}return {ok:true};}
 export async function leaveCurrent(userId: string) { const old = await redis.get(`userRoom:${userId}`); if (old) await leaveRoom(old,userId); }
+const closeWaitingRoomScript = `
+  local raw = redis.call('GET', KEYS[1])
+  if not raw then return 'missing' end
+  local room = cjson.decode(raw)
+  if room.status ~= 'waiting' then return 'active' end
+  for _, player in ipairs(room.players) do
+    local assignment = 'userRoom:' .. player.id
+    if redis.call('GET', assignment) == room.code then redis.call('DEL', assignment) end
+  end
+  redis.call('DEL', KEYS[1], KEYS[2])
+  redis.call('SREM', 'game:' .. room.gameId .. ':rooms', room.code)
+  redis.call('SREM', 'quickmatch:' .. room.gameId, room.code)
+  return room.gameId
+`;
+export async function closeWaitingRoom(code: string) {
+  const result = await redis.eval(closeWaitingRoomScript, 2, key(code), `${key(code)}:members`) as string;
+  if (result === 'missing' || result === 'active') return {status:result};
+  io?.to(`room:${code}`).emit('room:closed', {code,reason:'moderation'});
+  io?.emit('room:removed', {code,gameId:result});
+  return {status:'closed' as const,gameId:result};
+}
 const readyScript=`local raw=redis.call('GET',KEYS[1]); if not raw then return 'ROOM_NOT_FOUND' end; local room=cjson.decode(raw); if room.status~='waiting' then return 'ROOM_STARTED' end; for _,p in ipairs(room.players) do if p.id==ARGV[1] then if p.isHost then return 'HOST_ALWAYS_READY' end; p.ready=not p.ready; local next=cjson.encode(room); redis.call('SET',KEYS[1],next,'EX',tonumber(ARGV[2])); return next end end; return 'NOT_IN_ROOM'`;
 export async function setReady(code: string,userId: string) {const raw=await redis.eval(readyScript,1,key(code.toUpperCase()),userId,String(ttl)) as string;if(["ROOM_NOT_FOUND","ROOM_STARTED","HOST_ALWAYS_READY","NOT_IN_ROOM"].includes(raw))throw new Error(raw);const room=JSON.parse(raw) as Room;io?.to(`room:${room.code}`).emit("room:state",room);return room;}
 const reserveScript=`local raw=redis.call('GET',KEYS[1]); if not raw then return 0 end; local instance=cjson.decode(raw); if instance.draining or not instance.bootId then return 0 end; local now=tonumber(ARGV[2]); redis.call('ZREMRANGEBYSCORE',KEYS[2],'-inf',now); if redis.call('ZCARD',KEYS[2])>=tonumber(instance.capacity) then return 0 end; if redis.call('EXISTS',KEYS[3])==1 then return 0 end; redis.call('ZADD',KEYS[2],now+tonumber(ARGV[3])*1000,ARGV[1]); redis.call('EXPIRE',KEYS[2],tonumber(ARGV[3])); redis.call('SET',KEYS[3],instance.id..':'..instance.bootId,'EX',tonumber(ARGV[3])); return instance.bootId`;

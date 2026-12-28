@@ -29,7 +29,7 @@ export function mediaRoutes(app:FastifyInstance){
   app.get('/api/media/:id',async(request,reply)=>{
     const account=await user(app,request,reply);if(!account)return reply;
     const id=(request.params as {id:string}).id;if(!z.string().uuid().safeParse(id).success)return fail(reply,400,'INVALID_ID');
-    const found=await pool.query(`SELECT a.storage_key,a.filename,a.mime_type,a.owner_id,p.id AS post_id,p.deleted_at,c.visibility,m.id AS membership_id,
+    const found=await pool.query(`SELECT a.storage_key,a.filename,a.mime_type,a.owner_id,p.id AS post_id,p.deleted_at,c.visibility,c.slug AS community_slug,m.id AS membership_id,
       msg.id AS message_id,msg.deleted_at AS message_deleted_at,mcm.user_id AS message_member_id,
       EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=msg.sender_id) OR (b.blocked_id=$2 AND b.blocker_id=msg.sender_id)) AS message_blocked,
       EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(p.author_id,apa.user_id))) AS is_blocked
@@ -41,10 +41,11 @@ export function mediaRoutes(app:FastifyInstance){
     const asset=found.rows[0];if(!asset)return fail(reply,404,'MEDIA_NOT_FOUND');
     const postAllowed=asset.post_id&&!asset.deleted_at&&!asset.is_blocked&&(asset.visibility!=='private'||asset.membership_id);
     const messageAllowed=asset.message_id&&!asset.message_deleted_at&&asset.message_member_id&&!asset.message_blocked;
+    if(asset.community_slug==='tech-hub'&&!postAllowed)return fail(reply,403,'MEDIA_PRIVATE');
     if(asset.owner_id!==account.id&&!postAllowed&&!messageAllowed)return fail(reply,403,'MEDIA_PRIVATE');
     if(asset.post_id&&asset.deleted_at)return fail(reply,404,'MEDIA_NOT_FOUND');
     const data=await mediaStorage.get(asset.storage_key);
-    reply.header('Content-Type',asset.mime_type).header('Content-Length',String(data.length)).header('X-Content-Type-Options','nosniff').header('Content-Security-Policy','sandbox').header('Cache-Control','private, max-age=300');
+    reply.header('Content-Type',asset.mime_type).header('Content-Length',String(data.length)).header('X-Content-Type-Options','nosniff').header('Content-Security-Policy','sandbox').header('Cache-Control',asset.community_slug==='tech-hub'?'private, no-store':'private, max-age=300');
     return reply.send(data);
   });
 

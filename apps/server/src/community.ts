@@ -101,6 +101,7 @@ export function communityRoutes(app:FastifyInstance) {
     const user=await viewer(app,request,reply);if(!user)return reply;
     const community=await communityWithMembership((request.params as {slug:string}).slug,user.id);
     if(!community)return fail(reply,404,'COMMUNITY_NOT_FOUND');
+    if(community.slug==='tech-hub')return fail(reply,403,'GUILD_MASTER_MEMBERSHIP_REQUIRED');
     if(!community.viewerRole)return fail(reply,409,'NOT_MEMBER');
     if(community.autoJoined||['branch','year','division'].includes(community.type))return reply.code(400).send({error:{code:'AUTO_JOINED',message:'Cannot leave an academic community'}});
     await pool.query('DELETE FROM community_memberships WHERE community_id=$1 AND user_id=$2',[community.id,user.id]);
@@ -132,6 +133,7 @@ export function communityRoutes(app:FastifyInstance) {
     if(!community)return fail(reply,404,'COMMUNITY_NOT_FOUND');
     if(!['moderator','admin'].includes(community.viewerRole)&&!privileged.has(user.role)&&!(community.slug==='tech-hub'&&user.role==='tech_club_admin'))return fail(reply,403,'ROLE_REQUIRED');
     const parsed=editSchema.safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_INPUT');
+    if(community.slug==='tech-hub'&&parsed.data.visibility==='public')return fail(reply,403,'TECH_CLUB_PRIVATE');
     if(['branch','year','division'].includes(community.type)&&parsed.data.visibility==='public')return fail(reply,403,'ACADEMIC_COMMUNITY_PRIVATE');
     const result=await pool.query('UPDATE communities SET description=COALESCE($2,description),visibility=COALESCE($3,visibility) WHERE id=$1 RETURNING id,slug,name,description,type,visibility',[community.id,parsed.data.description??null,parsed.data.visibility??null]);
     return result.rows[0];
@@ -153,18 +155,15 @@ export function communityRoutes(app:FastifyInstance) {
 
   app.delete('/api/communities/:slug/members/:userId',async(request,reply)=>{
     const user=await viewer(app,request,reply);if(!user)return reply;
-    const {slug,userId}=request.params as {slug:string;userId:string};if(slug!=='tech-hub')return fail(reply,404,'COMMUNITY_NOT_FOUND');
-    const group=await communityWithMembership(slug,user.id);if(!group)return fail(reply,404,'COMMUNITY_NOT_FOUND');
-    if(group.viewerRole!=='admin'&&!privileged.has(user.role)&&user.role!=='tech_club_admin')return fail(reply,403,'ROLE_REQUIRED');
-    if(!z.string().uuid().safeParse(userId).success)return fail(reply,400,'INVALID_USER');
-    const removed=await pool.query("DELETE FROM community_memberships WHERE community_id=$1 AND user_id=$2 AND role<>'admin' RETURNING id",[group.id,userId]);
-    if(!removed.rowCount)return fail(reply,404,'MEMBER_NOT_FOUND');return {ok:true};
+    const {slug}=request.params as {slug:string};
+    return slug==='tech-hub'?fail(reply,403,'GUILD_MASTER_MEMBERSHIP_REQUIRED'):fail(reply,404,'COMMUNITY_NOT_FOUND');
   });
 
   app.post('/api/communities/:slug/invite',async(request,reply)=>{
     const user=await viewer(app,request,reply);if(!user)return reply;
     const community=await communityWithMembership((request.params as {slug:string}).slug,user.id);
     if(!community)return fail(reply,404,'COMMUNITY_NOT_FOUND');
+    if(community.slug==='tech-hub')return fail(reply,403,'GUILD_MASTER_MEMBERSHIP_REQUIRED');
     if(community.viewerRole!=='admin'&&!privileged.has(user.role)&&!(community.slug==='tech-hub'&&user.role==='tech_club_admin'))return fail(reply,403,'ROLE_REQUIRED');
     if(['branch','year','division'].includes(community.type))return fail(reply,403,'ACADEMIC_MEMBERSHIP_MANAGED');
     const parsed=z.object({userId:z.string().uuid()}).safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_USER');

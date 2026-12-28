@@ -83,9 +83,28 @@ export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
     });return result??fail(reply,404,'ANONYMOUS_POST_NOT_FOUND');
   });
   app.get('/users',async(request,reply)=>{
-    const input=z.object({q:z.string().max(120).default(''),status:z.enum(['all','verified','unverified','suspended','banned']).default('all'),role:z.string().max(32).default('all'),limit:z.coerce.number().int().min(1).max(100).default(50)}).safeParse(request.query);if(!input.success)return fail(reply,400,'INVALID_FILTER');
-    const {q,status,role,limit}=input.data;const found=await pool.query(`SELECT id,email,name,visible_name AS "visibleName",flair,role,email_verified_at IS NOT NULL AS verified,suspended_until AS "suspendedUntil",banned_at AS "bannedAt",created_at AS "createdAt"
-      FROM users WHERE role<>'super_admin' AND ($1='' OR email ILIKE '%'||$1||'%' OR visible_name ILIKE '%'||$1||'%') AND ($2='all' OR ($2='verified' AND email_verified_at IS NOT NULL) OR ($2='unverified' AND email_verified_at IS NULL) OR ($2='suspended' AND suspended_until>now()) OR ($2='banned' AND banned_at IS NOT NULL)) AND ($3='all' OR role=$3) ORDER BY created_at DESC LIMIT $4`,[q,status,role,limit]);return {items:found.rows};
+    const input = z.object({
+      q: z.string().trim().max(120).default(''),
+      status: z.enum(['all','verified','unverified','suspended','banned']).default('all'),
+      role: z.string().max(32).default('all'),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+      offset: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0)
+    }).safeParse(request.query);
+    if (!input.success) return fail(reply,400,'INVALID_FILTER');
+    const {q,status,role,limit,offset} = input.data;
+    const found = await pool.query(`SELECT id,email,name,visible_name AS "visibleName",flair,role,
+      email_verified_at IS NOT NULL AS verified,suspended_until AS "suspendedUntil",banned_at AS "bannedAt",created_at AS "createdAt"
+      FROM users
+      WHERE role <> 'super_admin'
+        AND ($1::text = '' OR position(lower($1) in lower(email)) > 0
+          OR position(lower($1) in lower(name)) > 0 OR position(lower($1) in lower(visible_name)) > 0)
+        AND ($2 = 'all' OR ($2 = 'verified' AND email_verified_at IS NOT NULL)
+          OR ($2 = 'unverified' AND email_verified_at IS NULL)
+          OR ($2 = 'suspended' AND suspended_until > now())
+          OR ($2 = 'banned' AND banned_at IS NOT NULL))
+        AND ($3 = 'all' OR role = $3)
+      ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5`, [q,status,role,limit+1,offset]);
+    return {items: found.rows.slice(0,limit), hasMore: found.rows.length > limit};
   });
   app.get('/users/:id/history',async(request,reply)=>{const id=uuid.safeParse((request.params as {id:string}).id);if(!id.success)return fail(reply,400,'INVALID_USER');
     const [warnings,actions]=await Promise.all([pool.query('SELECT reason,created_at AS "createdAt" FROM admin_warnings WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[id.data]),pool.query("SELECT action,reason,created_at AS \"createdAt\" FROM admin_audit WHERE target_type='user' AND target_id=$1 ORDER BY created_at DESC LIMIT 100",[id.data])]);return {warnings:warnings.rows,actions:actions.rows};});

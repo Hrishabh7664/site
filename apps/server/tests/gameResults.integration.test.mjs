@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { recordMatchStart, recordMatchResult, ResultError } from '../dist/gameResults.js';
 import { pool, redis } from '../dist/db/clients.js';
+
+after(async()=>{redis.disconnect();await pool.end();});
 
 test('match results are transactional, participant bound and idempotent', {skip:!process.env.TEST_GAME_RESULTS,timeout:10000},async()=>{
   const client=await pool.connect();
@@ -17,5 +19,5 @@ test('match results are transactional, participant bound and idempotent', {skip:
     await assert.rejects(()=>recordMatchResult({...result,players:[{...result.players[0],score:999},result.players[1]]},serverId,client),error=>error instanceof ResultError&&error.code==='RESULT_CONFLICT');
     const rows=await client.query('SELECT status FROM game_matches WHERE id=$1',[sessionId]);assert.equal(rows.rows[0].status,'completed');
     const participants=await client.query('SELECT score::float8 AS score,rank,winner FROM game_match_participants WHERE match_id=$1 ORDER BY rank',[sessionId]);assert.deepEqual(participants.rows.map(row=>row.score),[5,2]);
-  }finally{await client.query('ROLLBACK');client.release();await pool.end();redis.disconnect();}
+  }finally{await client.query('ROLLBACK');client.release();}
 });

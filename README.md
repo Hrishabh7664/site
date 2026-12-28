@@ -319,6 +319,30 @@ The local stack runs one social backend and two dedicated game server processes.
 
 Docker Compose starts the gateway, static frontend, Fastify/Socket.IO server, two game servers, Redis, Mailpit and Postgres. Migrations apply additively on startup.
 
+### Isolated integration tests
+
+Use a separate Compose project with its own PostgreSQL and Redis volumes.
+Use a test env file with `COLLEGE_EMAIL_DOMAINS=tsdcem.ac.in` and
+`EMAIL_PROVIDER=mailpit`, and override the gateway and Mailpit host ports
+when the regular stack is running. Keep the test database and Redis on the
+test project's network. The suite creates fixture accounts and exercises
+real OTPs, so use a fresh test project to start with fresh rate limit state.
+
+With that project running, build the server's development dependency image
+and run the suite on its network:
+
+```powershell
+docker build --target build -t guild-integration-tests ./apps/server
+$suiteTests = (Resolve-Path apps/server/tests).Path
+docker run --rm --network guild-integration_default -e GUILD_ISOLATED_TEST_STACK=1 -e NODE_ENV=development -e EMAIL_PROVIDER=mailpit -e COLLEGE_EMAIL_DOMAINS=tsdcem.ac.in -e TEST_COLLEGE_DOMAIN=tsdcem.ac.in -e DATABASE_URL=postgres://arcade:arcade@postgres:5432/campus_arcade -v "${suiteTests}:/app/tests:ro" guild-integration-tests node tests/isolatedSuite.mjs
+```
+
+Run `arcadeLive.integration.test.mjs` separately with
+`TEST_ARCADE_LIVE=1`, `TEST_API_BASE` set to the isolated gateway URL,
+`TEST_MAILPIT_BASE` set to its Mailpit URL, and
+`TEST_COLLEGE_DOMAIN=tsdcem.ac.in`. This can take about five minutes for
+the Tanks match to finish.
+
 ## Cross-machine testing
 
 Set `PUBLIC_URL` in `.env` to the host machine's reachable address, such as `http://192.168.1.10:8080`, then rebuild/restart the stack with `docker compose up --build`. Allow inbound TCP traffic on port 8080 on the host firewall. Devices on the same network should open that address; the web client uses the same public URL for REST and Socket.IO. For an internet test, use a publicly reachable HTTPS URL and configure TLS at the gateway/load balancer.

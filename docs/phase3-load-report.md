@@ -22,3 +22,26 @@ Slither's 30 Hz simulation has a 33.3 ms tick budget. The three-room run had a 0
 The result pipeline was tested separately with a real PostgreSQL transaction that was rolled back after assertions; the benchmark's fake backend acknowledges results and does not measure database persistence throughput. Atomic allocation and two-owner routing have separate integration tests. The local `GAME_ROOM_CAPACITY` default is three; tune it per hardware and game mix after longer, geographically realistic tests. No 5-, 10-, or 20-room Slither capacity claim is supported by these measurements.
 
 During another two-process, six-room Slither run, 45 gateway `/api/health` requests all returned HTTP 200. Their p95 response time was 30 ms versus 25 ms in a separate 45-request idle sample; the highest loaded response was 276 ms. The game processes stayed under the 5% missed-tick threshold but approached it (19/476 and 21/460). The health endpoint is a lightweight proxy/API check, not a social workload benchmark.
+
+## Stabilization runs
+
+One room per game, 40 simulated WebSocket clients, approximately 60 seconds
+of measurement after connection setup. Docker Desktop used the Ryzen 5
+5600H host above. Both rooms retained all client connections through the
+measurement window and admitted a reconnect afterward.
+
+| Game | Connected | Snapshot delay p95 | Event-loop p99 | Missed / recorded ticks | CPU, one-core % | RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Slither | 40/40 | 1 ms | 28.93 ms | 5/1,826 | 28.42 | 129 |
+| Territory Trails | 40/40 | 1 ms | 14.52 ms | 0/1,223 | 8.68 | 115 |
+
+Slither steered clients away from the initial cluster to avoid an early
+match finish. Two snakes remained alive at the end, so the measurement
+establishes socket and snapshot load for 40 connected clients with
+eliminations over time. Tick counters include the short warm-up. The delay
+is measured between snapshot timestamps and receipt on the same host.
+
+Use `LOAD_DURATION_MS=60000` with `apps/game-server/tests/load.mjs` to
+repeat. The benchmark uses simulated admission. The authenticated arcade
+integration test uses the gateway, Mailpit-verified accounts and real match
+persistence separately.

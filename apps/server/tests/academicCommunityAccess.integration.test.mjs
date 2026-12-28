@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {test} from 'node:test';
+import {after,test} from 'node:test';
 import Fastify from 'fastify';
 import jwt from '@fastify/jwt';
 import {pool,redis} from '../dist/db/clients.js';
 
 const base=process.env.TEST_API_BASE??'http://server:3000';
 async function call(path,token,method='GET',body){const response=await fetch(`${base}/api${path}`,{method,headers:{...(token?{Authorization:`Bearer ${token}`}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});return {status:response.status,data:await response.json()};}
+
+after(async()=>{redis.disconnect();await pool.end();});
 
 test('nonmembers cannot join, read or post in academic communities', {skip:!process.env.TEST_ACADEMIC_ACCESS},async()=>{
   const app=Fastify();await app.register(jwt,{secret:process.env.JWT_SECRET??'development-only-change-me'});
@@ -29,6 +31,6 @@ test('nonmembers cannot join, read or post in academic communities', {skip:!proc
   }finally{
     if(postId)await pool.query('DELETE FROM posts WHERE id=$1',[postId]);
     await pool.query('DELETE FROM users WHERE id=ANY($1::uuid[])',[ids]);
-    await app.close();await pool.end();redis.disconnect();
+    await app.close();
   }
 });
