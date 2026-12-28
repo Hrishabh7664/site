@@ -30,5 +30,6 @@ test('student sessions cannot enter admin routes and Gmail cannot enroll as stud
       assert.equal(response.status,403,`${method} ${path} must reject ordinary students`);
     }
     const wrongLogin=await fetch(`${base}/api/admin/auth/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'ordinary.user@gmail.com',password:'not-the-password'})});assert.equal(wrongLogin.status,401);
+    const wrongResend=await fetch(`${base}/api/admin/auth/verify-email/resend`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'ordinary.user@gmail.com',password:'not-the-password'})});assert.equal(wrongResend.status,401);
   }finally{await pool.query('DELETE FROM users WHERE id=$1',[id]);await app.close();await pool.end();redis.disconnect();}
 });

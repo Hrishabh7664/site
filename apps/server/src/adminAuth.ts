@@ -28,6 +28,17 @@ export function adminAuthRoutes(app:FastifyInstance){
       await client.query('COMMIT');return {verified:true};
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   });
+  app.post('/api/admin/auth/verify-email/resend',async(request,reply)=>{
+    if(await adminRateLimit(request,'bootstrap-resend',10,900))return reply.code(429).send({error:{code:'RATE_LIMITED'}});
+    const input=loginInput.safeParse(request.body);
+    if(!input.success||input.data.email.toLowerCase()!==GUILD_MASTER_EMAIL)return reply.code(401).send(invalid);
+    const found=await pool.query("SELECT id,password_hash,email_verified_at FROM users WHERE lower(email)=$1 AND role='super_admin'",[GUILD_MASTER_EMAIL]);
+    const user=found.rows[0];
+    if(!user||user.email_verified_at||!await verifyCredentials(input.data.password,user.password_hash))return reply.code(401).send(invalid);
+    try{if(!await sendAdminCode(user.id,'bootstrap'))return reply.code(429).send({error:{code:'CODE_COOLDOWN'}});}
+    catch{return reply.code(503).send({error:{code:'EMAIL_DELIVERY_FAILED'}});}
+    return reply.code(202).send({codeRequired:true});
+  });
   app.post('/api/admin/auth/confirm',async(request,reply)=>{
     if(await adminRateLimit(request,'confirm',20,900))return reply.code(429).send({error:{code:'RATE_LIMITED'}});
     const input=codeInput.safeParse(request.body);if(!input.success||input.data.email.toLowerCase()!==GUILD_MASTER_EMAIL)return reply.code(400).send(invalid);

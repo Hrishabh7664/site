@@ -6,6 +6,10 @@ test('administrator login stays separate from student pages',async({page})=>{
   await expect(page.getByLabel('Email')).toHaveValue('guild3935@gmail.com');
   await expect(page.getByLabel('Password')).toBeVisible();
   await expect(page.getByText('PLATFORM CONTROL')).toHaveCount(0);
+  await page.getByRole('button',{name:'First-time email verification'}).click();
+  await expect(page.getByLabel('Six-digit email code')).toBeVisible();
+  await expect(page.getByLabel('Bootstrap password for a new code')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Resend setup code'})).toBeVisible();
   await page.goto('/admin');
   await expect(page.getByRole('heading',{name:'Administrator sign-in'})).toBeVisible();
 });
