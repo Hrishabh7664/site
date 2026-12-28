@@ -52,7 +52,8 @@ export default function AuthLanding({ onDone }: { onDone: () => void }) {
     <p className="tagline">Your campus account</p>
     <div className="feed-tabs"><button type="button" className={mode === 'login' ? 'selected' : ''} onClick={() => switchMode('login')}>Log in</button><button type="button" className={mode === 'signup' ? 'selected' : ''} onClick={() => switchMode('signup')}>Sign up</button></div>
     <form className="login-form" onSubmit={submit}>
-      <label htmlFor="college-email">College email</label><input id="college-email" type="email" value={email} onChange={event => setEmail(event.target.value.toLowerCase())} placeholder="firstname.lastname_branch_year@college.edu" required/>
+      <label htmlFor="college-email">College email</label><input id="college-email" type="email" value={email} onChange={event => setEmail(event.target.value.toLowerCase())} placeholder="name@tsdcem.ac.in" required/>
+      {mode==='signup'&&<small>Students: firstname.lastname_branch_year@tsdcem.ac.in. Campus Head flair: name or firstname.lastname@tsdcem.ac.in. The flair reflects email format, not verified faculty status.</small>}
       {(mode === 'login' || mode === 'signup' || mode === 'reset') && <><label htmlFor="college-password">Password</label><input id="college-password" type="password" value={password} onChange={event => setPassword(event.target.value)} required/></>}
       {(mode === 'signup' || mode === 'reset') && <><label htmlFor="college-confirm">Confirm password</label><input id="college-confirm" type="password" value={confirm} onChange={event => setConfirm(event.target.value)} required/></>}
       {(mode === 'verify' || mode === 'reset') && <><label htmlFor="college-code">Six-digit code</label><input id="college-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={event => setCode(event.target.value.replace(/\D/g,''))} required/></>}

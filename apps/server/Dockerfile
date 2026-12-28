@@ -21,5 +21,6 @@ COPY tests/academicCommunityAccess.integration.test.mjs ./tests/academicCommunit
 COPY tests/presence.test.mjs ./tests/presence.test.mjs
 COPY tests/presenceSockets.integration.test.mjs ./tests/presenceSockets.integration.test.mjs
 COPY tests/adminAuth.integration.test.mjs ./tests/adminAuth.integration.test.mjs
+COPY tests/campusHead.integration.test.mjs ./tests/campusHead.integration.test.mjs
 EXPOSE 3000
 CMD ["npm", "start"]

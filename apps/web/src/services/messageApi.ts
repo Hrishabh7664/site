@@ -1,9 +1,9 @@
 import { request } from './api';
 
 export type Conversation={id:string;kind:'direct'|'group';name:string|null;createdAt:string;role:'member'|'admin';otherId:string|null;otherName:string|null;unreadCount:number;lastMessage:string|null;mutedUntil:string|null};
-export type ConversationMember={id:string;role:'member'|'admin';joinedAt:string;lastReadAt:string;visibleName:string|null;avatarUrl:string|null};
+export type ConversationMember={id:string;role:'member'|'admin';joinedAt:string;lastReadAt:string;visibleName:string|null;avatarUrl:string|null;flair:string|null};
 export type ConversationDetail={id:string;kind:'direct'|'group';name:string|null;role:'member'|'admin';otherId:string|null;members:ConversationMember[]};
-export type Message={id:string;conversationId:string;senderId:string|null;senderName:string|null;kind:'text'|'image'|'attachment'|'game_invite';body:string|null;assetId:string|null;gameId:string|null;roomCode:string|null;createdAt:string;readBy:{userId:string;readAt:string}[]};
+export type Message={id:string;conversationId:string;senderId:string|null;senderName:string|null;senderFlair:string|null;kind:'text'|'image'|'attachment'|'game_invite';body:string|null;assetId:string|null;gameId:string|null;roomCode:string|null;createdAt:string;readBy:{userId:string;readAt:string}[]};
 export type MessageInput={kind:'text';body:string}|{kind:'image'|'attachment';assetId:string;body?:string}|{kind:'game_invite';roomCode:string;gameId:string;body?:string};
 export const messageApi={
   list:()=>request<{items:Conversation[]}>('/conversations'),

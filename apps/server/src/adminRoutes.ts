@@ -95,6 +95,12 @@ export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
     if(['suspend','ban','revoke_sessions'].includes(data.action)&&data.confirm!==data.action.toUpperCase())return fail(reply,409,'CONFIRM_ACTION');
     if(data.action==='role'&&!data.role||data.action==='flair'&&data.flair===undefined||data.action==='suspend'&&!data.hours)return fail(reply,400,'INVALID_INPUT');
     if(data.action==='flair'&&data.flair?.toLowerCase()==='guild master')return fail(reply,403,'RESERVED_FLAIR');
+    if(data.action==='role'||data.action==='flair'){
+      const identity=await pool.query('SELECT email FROM users WHERE id=$1',[id.data]);
+      const head=/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)?@tsdcem\.ac\.in$/.test(String(identity.rows[0]?.email??'').toLowerCase());
+      if(head&&(data.action==='role'&&data.role!=='student'||data.action==='flair'&&data.flair!=='Campus Head')
+        || !head&&data.action==='flair'&&data.flair?.toLowerCase()==='campus head')return fail(reply,403,'CAMPUS_HEAD_IDENTITY_PROTECTED');
+    }
     const result=await transaction(async client=>{
       const found=await client.query('SELECT id,role FROM users WHERE id=$1 FOR UPDATE',[id.data]);if(!found.rowCount||found.rows[0].role==='super_admin'||id.data===adminId(request))return false;
       if(data.action==='warn')await client.query('INSERT INTO admin_warnings(user_id,actor_id,reason) VALUES($1,$2,$3)',[id.data,adminId(request),data.reason]);

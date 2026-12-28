@@ -51,6 +51,7 @@ async function summaries(ids:string[],userId:string){
   const found=await pool.query(`SELECT p.id,p.kind,p.body,p.anonymous,p.created_at AS "createdAt",p.updated_at AS "updatedAt",p.pinned_at AS "pinnedAt",
     CASE WHEN p.anonymous THEN NULL ELSE p.author_id END AS "authorId",
     CASE WHEN p.anonymous THEN NULL ELSE u.visible_name END AS "authorName",
+    CASE WHEN p.anonymous THEN NULL ELSE u.flair END AS "authorFlair",
     CASE WHEN p.anonymous THEN NULL ELSE u.avatar_url END AS "authorAvatarUrl",
     c.slug AS "communitySlug",c.name AS "communityName",m.role AS "viewerCommunityRole",
     coalesce(p.author_id=$1,false) OR EXISTS(SELECT 1 FROM anonymous_post_authors a WHERE a.post_id=p.id AND a.user_id=$1) AS "viewerIsAuthor",
@@ -203,6 +204,7 @@ export function postRoutes(app:FastifyInstance){
     const found=await pool.query(`SELECT pc.id,pc.parent_id AS "parentId",pc.body,pc.anonymous,pc.created_at AS "createdAt",
       CASE WHEN pc.anonymous THEN NULL ELSE pc.author_id END AS "authorId",
       CASE WHEN pc.anonymous THEN NULL ELSE u.visible_name END AS "authorName",
+      CASE WHEN pc.anonymous THEN NULL ELSE u.flair END AS "authorFlair",
       coalesce(pc.author_id=$2,false) OR EXISTS(SELECT 1 FROM anonymous_comment_authors a WHERE a.comment_id=pc.id AND a.user_id=$2) AS "viewerIsAuthor",
       (SELECT coalesce(sum(v.value),0)::int FROM comment_votes v WHERE v.comment_id=pc.id) AS score,
       (SELECT value FROM comment_votes v WHERE v.comment_id=pc.id AND v.user_id=$2) AS "viewerVote"

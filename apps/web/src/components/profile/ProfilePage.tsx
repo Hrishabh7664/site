@@ -3,6 +3,7 @@ import { Link, useLocation } from '../../lib/router';
 import { profileApi, type OwnProfile, type PublicProfile } from '../../services/profileApi';
 import FriendControls from '../friends/FriendControls';
 import ProfileFriends from './ProfileFriends';
+import FlairBadge from './FlairBadge';
 
 export default function ProfilePage() {
   const { pathname } = useLocation();
@@ -39,7 +40,8 @@ export default function ProfilePage() {
     const tags = (value: string) => value.split(',').map(item => item.trim()).filter(Boolean);
     if (Boolean(latestSgpa) !== Boolean(latestSgpaSemester)) { setError('Enter both SGPA and semester, or clear both.'); setSaving(false); return; }
     try {
-      const result = await profileApi.update({ visibleName, division: division || null, bio: bio || null, interests: tags(interests), skills: tags(skills), latestSgpa: latestSgpa ? Number(latestSgpa) : null, latestSgpaSemester: latestSgpaSemester ? Number(latestSgpaSemester) : null, privacyProfile: privacy, discoverByName });
+      const academic=profile?.flair==='Campus Head'?{}:{division: division || null,latestSgpa: latestSgpa ? Number(latestSgpa) : null,latestSgpaSemester: latestSgpaSemester ? Number(latestSgpaSemester) : null};
+      const result = await profileApi.update({ visibleName, bio: bio || null, interests: tags(interests), skills: tags(skills), privacyProfile: privacy, discoverByName,...academic });
       setProfile(result); setSuccess('Profile saved.'); window.dispatchEvent(new Event('profile:updated'));
     } catch (cause) { setError((cause as Error).message); }
     finally { setSaving(false); }
@@ -48,16 +50,17 @@ export default function ProfilePage() {
   if (error && !profile) return <section className="page-wrap profile-page"><h1>Profile unavailable</h1><p role="alert">{error}</p><button onClick={() => void load()}>Retry</button></section>;
   if (!profile) return <section className="page-wrap profile-page"><h1>Profile not found</h1></section>;
   const own = profile as OwnProfile;
-  return <section className="page-wrap profile-page"><div className="profile-heading"><div><span className="eyebrow">CAMPUS PROFILE</span><h1>{profile.visibleName || 'Student'}</h1><p>{profile.branch?.toUpperCase() || 'Branch pending'} · Admission {profile.admissionYear ?? 'pending'} · Academic year {profile.academicYear ?? 'pending verification'}{profile.division ? ` · Division ${profile.division}` : ''}</p></div>{mine && <Link to={`/profile/${profile.id}`}>Public view</Link>}</div>
+  const campusHead=profile.flair==='Campus Head';
+  return <section className="page-wrap profile-page"><div className="profile-heading"><div><span className="eyebrow">CAMPUS PROFILE</span><h1>{profile.visibleName || 'Student'}</h1><FlairBadge flair={profile.flair}/><p>{campusHead?'College account':<>{profile.branch?.toUpperCase() || 'Branch pending'} · Admission {profile.admissionYear ?? 'pending'} · Academic year {profile.academicYear ?? 'pending verification'}{profile.division ? ` · Division ${profile.division}` : ''}</>}</p></div>{mine && <Link to={`/profile/${profile.id}`}>Public view</Link>}</div>
     <div className="profile-card"><img src={profile.avatarUrl || '/favicon.ico'} alt="Profile avatar" className="profile-avatar"/><div><p>@{profile.username}</p><p>{profile.bio || 'No biography yet.'}</p><p><strong>Interests:</strong> {profile.interests.length ? profile.interests.join(', ') : 'None added'}</p><p><strong>Skills:</strong> {profile.skills.length ? profile.skills.join(', ') : 'None added'}</p>{typeof profile.latestSgpa === 'number' && typeof profile.latestSgpaSemester === 'number' && <p><strong>Semester {profile.latestSgpaSemester} SGPA:</strong> {profile.latestSgpa.toFixed(2)} <small>(self-reported)</small></p>}</div></div>{!mine&&<FriendControls userId={profile.id}/>}<ProfileFriends userId={profile.id} mine={mine}/>
-    {mine && <form className="profile-form" onSubmit={save}><h2>Edit profile</h2><p>Real name, college email, branch, admission year, role and avatar are read-only.</p><p><strong>Real name:</strong> {own.name || 'Not set'} · <strong>Email:</strong> {own.email}</p>
+    {mine && <form className="profile-form" onSubmit={save}><h2>Edit profile</h2><p>Real name, college email, role and avatar are read-only.</p><p><strong>Real name:</strong> {own.name || 'Not set'} · <strong>Email:</strong> {own.email}</p>
       <label>Visible name<input value={visibleName} onChange={event => setVisibleName(event.target.value)} minLength={3} maxLength={20} required/></label>
-      <label>Division<input value={division} onChange={event => setDivision(event.target.value)} maxLength={40}/></label>
+      {!campusHead&&<label>Division<input value={division} onChange={event => setDivision(event.target.value)} maxLength={40}/></label>}
       <label>Biography<textarea value={bio} onChange={event => setBio(event.target.value)} maxLength={500}/></label>
       <label>Interests (comma separated)<input value={interests} onChange={event => setInterests(event.target.value)}/></label>
       <label>Skills (comma separated)<input value={skills} onChange={event => setSkills(event.target.value)}/></label>
-      <label>Latest semester SGPA (self-reported)<input type="number" value={latestSgpa} onChange={event => setLatestSgpa(event.target.value)} min="0" max="10" step="0.01" placeholder="Optional"/></label>
-      <label>SGPA semester<select value={latestSgpaSemester} onChange={event => setLatestSgpaSemester(event.target.value)}><option value="">Not set</option>{Array.from({length:16},(_,index)=><option key={index+1} value={index+1}>Semester {index+1}</option>)}</select></label>
+      {!campusHead&&<><label>Latest semester SGPA (self-reported)<input type="number" value={latestSgpa} onChange={event => setLatestSgpa(event.target.value)} min="0" max="10" step="0.01" placeholder="Optional"/></label>
+      <label>SGPA semester<select value={latestSgpaSemester} onChange={event => setLatestSgpaSemester(event.target.value)}><option value="">Not set</option>{Array.from({length:16},(_,index)=><option key={index+1} value={index+1}>Semester {index+1}</option>)}</select></label></>}
       <label>Profile privacy<select value={privacy} onChange={event => setPrivacy(event.target.value as OwnProfile['privacyProfile'])}><option value="college">Visible to all college students</option><option value="friends">Friends only</option><option value="private">Private</option></select></label>
       <label className="profile-check"><input type="checkbox" checked={discoverByName} onChange={event => setDiscoverByName(event.target.checked)}/> Allow discovery by real name</label>
       {error && <p role="alert">{error}</p>}{success && <p role="status">{success}</p>}

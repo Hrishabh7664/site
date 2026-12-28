@@ -1,0 +1,4 @@
+.identity-flair{display:inline-flex;align-items:center;vertical-align:middle;width:max-content;max-width:100%;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:750;line-height:1.5;letter-spacing:.02em;white-space:nowrap}
+.identity-flair.campus-head{color:#ead4ff;background:#63299a;border:1px solid #ac69ee}
+.identity-flair.guild-master{color:#fff0dc;background:#a6440c;border:1px solid #ff973f}
+.identity-flair.standard{color:#e0ebef;background:#354752;border:1px solid #6c8795}

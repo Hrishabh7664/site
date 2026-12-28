@@ -1,8 +1,15 @@
 import type { PoolClient } from 'pg';
 import { pool, redis } from '../db/clients.js';
 
-export async function autoJoinDefaults(userId: string, branch: string, admissionYear: number, client?: PoolClient) {
+export async function autoJoinDefaults(userId: string, branch: string|null, admissionYear: number|null, client?: PoolClient) {
   const db = client ?? pool;
+  if(!branch||!admissionYear){
+    await db.query(`DELETE FROM community_memberships m USING communities c WHERE m.community_id=c.id AND m.user_id=$1 AND c.type IN ('branch','year','division')`,[userId]);
+    const joined=await db.query(`INSERT INTO community_memberships(community_id,user_id,auto_joined)
+      SELECT id,$1,true FROM communities WHERE slug='campus' AND archived_at IS NULL
+      ON CONFLICT(community_id,user_id) DO NOTHING RETURNING community_id`,[userId]);
+    return joined.rowCount??0;
+  }
   const academicStart=new Date().getUTCFullYear()-(new Date().getUTCMonth()<6?1:0);
   const calculated=academicStart-admissionYear+1;
   const academicYear=calculated>=1&&calculated<=8?calculated:null;

@@ -1,7 +1,7 @@
 import { request } from './api';
 
 export type PublicProfile = {
-  id: string; username:string; visibleName: string | null; avatarUrl: string | null; branch: string | null;
+  id: string; username:string; visibleName: string | null; avatarUrl: string | null; flair:string|null; branch: string | null;
   admissionYear: number | null; academicYear: number | null; division: string | null; bio: string | null;
   latestSgpa: number | null; latestSgpaSemester: number | null;
   interests: string[]; skills: string[];
@@ -11,7 +11,7 @@ export type OwnProfile = PublicProfile & {
   role: string; discoverByName: boolean; emailVerified: boolean; legacyApproved: boolean;
 };
 export type ProfilePatch = Partial<Pick<OwnProfile, 'visibleName' | 'division' | 'bio' | 'interests' | 'skills' | 'latestSgpa' | 'latestSgpaSemester' | 'privacyProfile' | 'discoverByName'>>;
-export type SearchProfile = Pick<PublicProfile, 'id' | 'visibleName' | 'branch' | 'admissionYear' | 'avatarUrl'>;
+export type SearchProfile = Pick<PublicProfile, 'id' | 'visibleName' | 'flair' | 'branch' | 'admissionYear' | 'avatarUrl'>;
 
 export const profileApi = {
   me: () => request<OwnProfile>('/profile/me'),

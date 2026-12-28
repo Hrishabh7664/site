@@ -18,6 +18,7 @@ async function detail(id:string,viewer:{id:string;role:string}){
   const found=await pool.query(`SELECT p.id,p.body,p.anonymous,p.created_at AS "createdAt",ci.type,ci.status,ci.status_updated_at AS "statusUpdatedAt",
     CASE WHEN p.anonymous THEN NULL ELSE p.author_id END AS "authorId",
     CASE WHEN p.anonymous OR u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "authorName",
+    CASE WHEN p.anonymous OR u.privacy_profile='private' THEN NULL ELSE u.flair END AS "authorFlair",
     (coalesce(p.author_id=$2,false) OR EXISTS(SELECT 1 FROM anonymous_post_authors a WHERE a.post_id=p.id AND a.user_id=$2)) AS "viewerIsAuthor",
     (SELECT coalesce(sum(v.value),0)::int FROM post_votes v WHERE v.post_id=p.id) AS score,
     (SELECT count(*)::int FROM post_comments pc WHERE pc.post_id=p.id AND pc.deleted_at IS NULL) AS "commentCount",

@@ -21,9 +21,9 @@ const animalWords = [
   'Gorilla', 'Sloth', 'Boar', 'Wombat', 'Kestrel', 'Pelican', 'Puffin', 'Antelope'
 ] as const;
 
-export function realNameFromCollegeEmail(firstName: string, lastName: string) {
+export function realNameFromCollegeEmail(firstName: string, lastName?: string) {
   const capitalize = (part: string) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
-  return `${capitalize(firstName)} ${capitalize(lastName)}`;
+  return lastName?`${capitalize(firstName)} ${capitalize(lastName)}`:capitalize(firstName);
 }
 
 export function generatedVisibleName(attempt: number) {

@@ -64,11 +64,12 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
   });
   app.post('/communities/:id/eligibility',async(request,reply)=>{
     const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({userId:uuid,decision:z.enum(['allow','deny']),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
-    const changed=await transaction(async client=>{const found=await client.query("SELECT id FROM communities WHERE id=$1 AND type IN ('branch','year','division') AND visibility='private'",[id.data]);if(!found.rowCount)return false;
+    const changed=await transaction(async client=>{const found=await client.query("SELECT id FROM communities WHERE id=$1 AND type IN ('branch','year','division') AND visibility='private'",[id.data]);if(!found.rowCount)return 'missing';
+      const student=await client.query('SELECT 1 FROM users WHERE id=$1 AND branch IS NOT NULL AND admission_year IS NOT NULL',[body.data.userId]);if(!student.rowCount)return 'ineligible';
       await client.query(`INSERT INTO academic_eligibility_overrides(community_id,user_id,decision,reason,updated_by) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(community_id,user_id) DO UPDATE SET decision=excluded.decision,reason=excluded.reason,updated_by=excluded.updated_by,updated_at=now()`,[id.data,body.data.userId,body.data.decision,body.data.reason,actor(request)]);
-      await audit(client,actor(request),'academic_eligibility','community',id.data,body.data.reason,{userId:body.data.userId,decision:body.data.decision});return true;});
-    if(!changed)return fail(reply,404,'ACADEMIC_COMMUNITY_NOT_FOUND');await invalidateAcademicMemberships(body.data.userId);const student=await pool.query('SELECT branch,admission_year FROM users WHERE id=$1',[body.data.userId]);if(student.rowCount)await autoJoinDefaults(body.data.userId,student.rows[0].branch,student.rows[0].admission_year);return {ok:true};
+      await audit(client,actor(request),'academic_eligibility','community',id.data,body.data.reason,{userId:body.data.userId,decision:body.data.decision});return 'changed';});
+    if(changed==='missing')return fail(reply,404,'ACADEMIC_COMMUNITY_NOT_FOUND');if(changed==='ineligible')return fail(reply,403,'ACADEMIC_IDENTITY_REQUIRED');await invalidateAcademicMemberships(body.data.userId);const student=await pool.query('SELECT branch,admission_year FROM users WHERE id=$1',[body.data.userId]);if(student.rowCount)await autoJoinDefaults(body.data.userId,student.rows[0].branch,student.rows[0].admission_year);return {ok:true};
   });
   app.post('/communities/:id/pin',async(request,reply)=>{
     const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({postId:uuid,pinned:z.boolean(),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');

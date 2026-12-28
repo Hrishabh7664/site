@@ -1,8 +1,8 @@
 import { backendBase, request, tokenKey } from './api';
 
 export type PollOption={id:string;label:string;votes:number};
-export type Post={id:string;kind:'text'|'question'|'poll';body:string;anonymous:boolean;authorId:string|null;authorName:string|null;communitySlug:string|null;communityName:string|null;createdAt:string;updatedAt:string;pinnedAt:string|null;viewerIsAuthor:boolean;viewerCommunityRole:string|null;score:number;commentCount:number;viewerVote:-1|0|1|null;saved:boolean;viewerPollOptionId:string|null;pollOptions:PollOption[];attachments:{id:string;filename:string;mimeType:string;byteSize:number}[]};
-export type PostComment={id:string;parentId:string|null;body:string;anonymous:boolean;authorId:string|null;authorName:string|null;createdAt:string;viewerIsAuthor:boolean;score:number;viewerVote:-1|0|1|null};
+export type Post={id:string;kind:'text'|'question'|'poll';body:string;anonymous:boolean;authorId:string|null;authorName:string|null;authorFlair:string|null;communitySlug:string|null;communityName:string|null;createdAt:string;updatedAt:string;pinnedAt:string|null;viewerIsAuthor:boolean;viewerCommunityRole:string|null;score:number;commentCount:number;viewerVote:-1|0|1|null;saved:boolean;viewerPollOptionId:string|null;pollOptions:PollOption[];attachments:{id:string;filename:string;mimeType:string;byteSize:number}[]};
+export type PostComment={id:string;parentId:string|null;body:string;anonymous:boolean;authorId:string|null;authorName:string|null;authorFlair:string|null;createdAt:string;viewerIsAuthor:boolean;score:number;viewerVote:-1|0|1|null};
 export type Page<T>={items:T[];nextCursor:string|null};
 export const postApi={
   list:(params:{community?:string;sort?:'recent'|'trending';q?:string;saved?:boolean;cursor?:string},signal?:AbortSignal)=>request<Page<Post>>(`/posts?${new URLSearchParams(Object.entries(params).filter(([,value])=>value!==undefined&&value!=='' ).map(([key,value])=>[key,String(value)]))}`,{signal}),

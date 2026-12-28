@@ -27,8 +27,8 @@ const patchSchema = z.object({
   }
 });
 
-const ownSelect = `SELECT id,email,name,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,latest_sgpa::float8 AS "latestSgpa",latest_sgpa_semester AS "latestSgpaSemester",privacy_profile AS "privacyProfile",role,discover_by_name AS "discoverByName",email_verified_at IS NOT NULL AS "emailVerified",access_approved_at IS NOT NULL AS "legacyApproved" FROM users WHERE id=$1`;
-const publicSelect = `SELECT id,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,latest_sgpa::float8 AS "latestSgpa",latest_sgpa_semester AS "latestSgpaSemester",privacy_profile AS "privacyProfile" FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)`;
+const ownSelect = `SELECT id,email,name,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair,branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,latest_sgpa::float8 AS "latestSgpa",latest_sgpa_semester AS "latestSgpaSemester",privacy_profile AS "privacyProfile",role,discover_by_name AS "discoverByName",email_verified_at IS NOT NULL AS "emailVerified",access_approved_at IS NOT NULL AS "legacyApproved" FROM users WHERE id=$1`;
+const publicSelect = `SELECT id,username,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair,branch,admission_year AS "admissionYear",academic_year AS "academicYear",division,bio,interests,skills,latest_sgpa::float8 AS "latestSgpa",latest_sgpa_semester AS "latestSgpaSemester",privacy_profile AS "privacyProfile" FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)`;
 const columns = { visibleName: 'visible_name', division: 'division', bio: 'bio', interests: 'interests', skills: 'skills', latestSgpa: 'latest_sgpa', latestSgpaSemester: 'latest_sgpa_semester', privacyProfile: 'privacy_profile', discoverByName: 'discover_by_name' } as const;
 
 function failure(reply: FastifyReply, status: number, code: string, field?: string) {
@@ -53,7 +53,7 @@ export function profileRoutes(app: FastifyInstance) {
     if (!account) return reply;
     const parsed = z.object({ q: z.string().trim().min(2).max(80) }).safeParse(request.query);
     if (!parsed.success) return failure(reply, 400, 'INVALID_FIELD', 'q');
-    const found = await pool.query(`SELECT id,username,visible_name AS "visibleName",branch,admission_year AS "admissionYear",avatar_url AS "avatarUrl" FROM users
+    const found = await pool.query(`SELECT id,username,visible_name AS "visibleName",flair,branch,admission_year AS "admissionYear",avatar_url AS "avatarUrl" FROM users
       WHERE (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)
         AND (id=$2 OR privacy_profile='college' OR (privacy_profile='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE f.user_low=least(users.id,$2::uuid) AND f.user_high=greatest(users.id,$2::uuid))))
         AND (id=$2 OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=users.id) OR (b.blocker_id=users.id AND b.blocked_id=$2)))
@@ -85,6 +85,10 @@ export function profileRoutes(app: FastifyInstance) {
       const issue = parsed.error.issues[0];
       const field = issue?.code === 'unrecognized_keys' ? issue.keys[0] : issue?.path[0]?.toString();
       return failure(reply, 400, 'INVALID_FIELD', field ?? 'profile');
+    }
+    if('division' in parsed.data||'latestSgpa' in parsed.data||'latestSgpaSemester' in parsed.data){
+      const identity=await pool.query('SELECT branch,admission_year FROM users WHERE id=$1',[account.id]);
+      if(!identity.rows[0]?.branch||!identity.rows[0]?.admission_year)return failure(reply,403,'ACADEMIC_FIELDS_UNAVAILABLE');
     }
     const entries = Object.entries(parsed.data) as Array<[keyof typeof columns, unknown]>;
     if (!entries.length) return (await pool.query(ownSelect, [account.id])).rows[0];

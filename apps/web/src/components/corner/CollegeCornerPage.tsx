@@ -2,6 +2,7 @@ import {useEffect,useState,type FormEvent} from 'react';
 import {ArrowDown,ArrowUp,Plus,Search} from 'lucide-react';
 import {cornerApi,type CornerItem,type CornerType} from '../../services/cornerApi';
 import {deleteStagedFile,loadPostFile,postApi,uploadPostFile,type PostComment} from '../../services/postApi';
+import FlairBadge from '../profile/FlairBadge';
 
 const categories:{value:CornerType;label:string}[]=[{value:'notice',label:'Notices'},{value:'lost_found',label:'Lost and Found'},{value:'question',label:'Questions'},{value:'campus_problem',label:'Campus Problems'},{value:'suggestion',label:'Suggestions'},{value:'event',label:'Events'},{value:'general_discussion',label:'General Discussions'}];
 const categoryName=(type:CornerType)=>categories.find(item=>item.value===type)?.label??'Older complaint';
@@ -20,7 +21,7 @@ function Discussion({item,onChange}:{item:CornerItem;onChange:(delta:number)=>vo
   useEffect(()=>{void load();},[item.id]);
   async function submit(event:FormEvent){event.preventDefault();if(!draft.trim())return;try{await postApi.comment(item.id,draft.trim(),replyTo,anonymous);setDraft('');setReplyTo(null);await load();onChange(1);}catch(cause){setError((cause as Error).message);}}
   async function vote(comment:PostComment,value:-1|0|1){const next=comment.viewerVote===value?0:value;try{await postApi.voteComment(comment.id,next);setComments(old=>old.map(row=>row.id===comment.id?{...row,score:row.score+next-(row.viewerVote??0),viewerVote:next}:row));}catch(cause){setError((cause as Error).message);}}
-  return <div className="corner-discussion"><h4>Student discussion</h4>{comments.map(comment=><div className="corner-comment" key={comment.id} style={{marginLeft:comment.parentId?18:0}}><strong>{comment.anonymous?'Anonymous':comment.authorName??'Student'}</strong><p>{comment.body}</p><small>{comment.score} votes</small><button aria-label="Upvote comment" onClick={()=>void vote(comment,1)}>↑</button><button aria-label="Downvote comment" onClick={()=>void vote(comment,-1)}>↓</button><button onClick={()=>setReplyTo(comment.id)}>Reply</button></div>)}{cursor&&<button onClick={()=>void load(cursor)}>More comments</button>}
+  return <div className="corner-discussion"><h4>Student discussion</h4>{comments.map(comment=><div className="corner-comment" key={comment.id} style={{marginLeft:comment.parentId?18:0}}><strong>{comment.anonymous?'Anonymous':comment.authorName??'Student'}</strong>{!comment.anonymous&&<FlairBadge flair={comment.authorFlair}/>}<p>{comment.body}</p><small>{comment.score} votes</small><button aria-label="Upvote comment" onClick={()=>void vote(comment,1)}>↑</button><button aria-label="Downvote comment" onClick={()=>void vote(comment,-1)}>↓</button><button onClick={()=>setReplyTo(comment.id)}>Reply</button></div>)}{cursor&&<button onClick={()=>void load(cursor)}>More comments</button>}
     <form onSubmit={submit}><input aria-label="Add a comment" value={draft} onChange={event=>setDraft(event.target.value)} maxLength={4000} placeholder={replyTo?'Write a reply':'Add a comment'}/><label><input type="checkbox" checked={anonymous} onChange={event=>setAnonymous(event.target.checked)}/> Anonymous</label><button disabled={!draft.trim()}>Comment</button></form>{replyTo&&<button onClick={()=>setReplyTo(null)}>Cancel reply</button>}{error&&<p role="alert">{error}</p>}</div>;
 }
 

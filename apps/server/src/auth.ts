@@ -13,10 +13,15 @@ import {setting} from './platformPolicy.js';
 
 export const branches = ["it", "ce", "extc", "mech", "civil", "electrical", "aids", "ecs"] as const;
 const emailPattern = /^([a-z][a-z0-9]*)\.([a-z][a-z0-9]*)_([a-z]+)_(20\d{2})@([a-z0-9.-]+)$/;
+const campusHeadPattern = /^([a-z][a-z0-9]*)(?:\.([a-z][a-z0-9]*))?@tsdcem\.ac\.in$/;
 export function parseCollegeEmail(email: string) {
   const match = emailPattern.exec(email);
-  if (!match || !branches.includes(match[3] as typeof branches[number]) || !collegeDomains.includes(match[5]!)) return null;
-  return { firstName: match[1]!, lastName: match[2]!, branch: match[3]!, admissionYear: Number(match[4]) };
+  if (match && branches.includes(match[3] as typeof branches[number]) && collegeDomains.includes(match[5]!))
+    return { kind:'student' as const,firstName:match[1]!,lastName:match[2]!,branch:match[3]!,admissionYear:Number(match[4]) };
+  const head=campusHeadPattern.exec(email);
+  if(head&&collegeDomains.includes('tsdcem.ac.in'))
+    return { kind:'campus_head' as const,firstName:head[1]!,lastName:head[2]??null,branch:null,admissionYear:null };
+  return null;
 }
 export const digest = (value: string) => hash(value, { algorithm: Algorithm.Argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
 const dummy = await digest(randomUUID());
@@ -94,18 +99,18 @@ export function authRoutes(app: FastifyInstance) {
       if (field === "password") return reply.code(400).send({ error: { code: "INVALID_FIELD", field, message: Array.from((request.body as {password?:string})?.password ?? "").length > 256 ? "Password must be at most 256 characters." : "Password must be at least 8 characters." } });
       return error(reply, 400, "INVALID_FIELD", field);
     }
-    const data = parsed.data, student = parseCollegeEmail(data.email);
-    if (!student) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
-    const name = realNameFromCollegeEmail(student.firstName, student.lastName);
+    const data = parsed.data, identity = parseCollegeEmail(data.email);
+    if (!identity) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
+    const name = realNameFromCollegeEmail(identity.firstName, identity.lastName??undefined);
     const [firstName, lastName] = name.split(' ');
     const passwordHash = await digest(data.password);
     let userId: string;
     try {
       userId = await createWithGeneratedVisibleName(async visibleName => {
         const username = `student_${randomBytes(8).toString('hex')}`;
-        const result = await pool.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url,privacy_profile)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'college') RETURNING id`,
-          [data.email, username, name, firstName, lastName, student.branch, student.admissionYear, passwordHash, visibleName, `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(username)}`]);
+        const result = await pool.query(`INSERT INTO users(email,username,name,first_name,last_name,branch,admission_year,password_hash,visible_name,avatar_url,privacy_profile,flair)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'college',$11) RETURNING id`,
+          [data.email, username, name, firstName, lastName??null, identity.branch, identity.admissionYear, passwordHash, visibleName, `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(username)}`,identity.kind==='campus_head'?'Campus Head':null]);
         return result.rows[0].id as string;
       });
     } catch (cause: any) {

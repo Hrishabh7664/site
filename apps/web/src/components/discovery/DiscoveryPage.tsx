@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from '../../lib/router';
 import { discoveryApi, type DiscoverySettings, type GroupRecommendation, type Recommendation } from '../../services/discoveryApi';
 import { friendApi } from '../../services/friendApi';
+import FlairBadge from '../profile/FlairBadge';
 
 const fields:[keyof DiscoverySettings,string][]=[['hobbies','Hobbies'],['games','Games'],['technicalInterests','Technical interests'],['careerGoals','Career goals'],['personalityPreferences','Personality preferences']];
 function csv(items:string[]){return items.join(', ');}
@@ -21,7 +22,7 @@ export default function DiscoveryPage(){
     {error&&<p role="alert" className="social-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {settings?.optIn&&<><div className="feed-tabs"><button className={mode==='daily'?'selected':''} onClick={()=>void changeMode('daily')}>Daily matches</button><button className={mode==='all'?'selected':''} onClick={()=>void changeMode('all')}>All matches</button></div>
       {!recommendations.length&&<p>No shared-interest matches yet. Add interests or skills to your profile.</p>}
-      <div className="discovery-grid">{recommendations.map(person=><article className="discovery-card" key={person.id}><Link to={`/profile/${person.id}`}><strong>{person.visibleName??'Student'}</strong></Link><small>{person.branch?.toUpperCase()??'Campus student'}</small><p>{person.explanation}</p><p>{person.conversationStarter}</p><div className="discovery-tags">{Object.entries(person.shared).flatMap(([key,values])=>values.map(value=><span key={`${key}:${value}`}>{value}</span>))}</div><button onClick={()=>void friend(person.id)}>Add friend</button></article>)}</div>
+      <div className="discovery-grid">{recommendations.map(person=><article className="discovery-card" key={person.id}><Link to={`/profile/${person.id}`}><strong>{person.visibleName??'Student'}</strong><FlairBadge flair={person.flair}/></Link><small>{person.flair==='Campus Head'?'College account':person.branch?.toUpperCase()??'Campus student'}</small><p>{person.explanation}</p><p>{person.conversationStarter}</p><div className="discovery-tags">{Object.entries(person.shared).flatMap(([key,values])=>values.map(value=><span key={`${key}:${value}`}>{value}</span>))}</div><button onClick={()=>void friend(person.id)}>Add friend</button></article>)}</div>
       <h2>Groups for your interests</h2>{!groups.length&&<p>No matching public groups yet.</p>}<div className="discovery-grid">{groups.map(group=><article className="discovery-card" key={group.slug}><Link to={`/communities/${group.slug}`}><strong>{group.name}</strong></Link><p>{group.description}</p><small>Shared: {group.sharedTags.join(', ')}</small></article>)}</div></>}
   </section>;
 }
