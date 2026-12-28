@@ -1,0 +1,139 @@
+.arcade-lobby .ready-room {
+  --room-gutter: clamp(8px, 2.5vw, 20px);
+  --room-padding: clamp(10px, 3vw, 22px);
+  position: fixed;
+  inset: max(var(--room-gutter), env(safe-area-inset-top)) max(var(--room-gutter), env(safe-area-inset-right))
+    max(var(--room-gutter), env(safe-area-inset-bottom)) max(var(--room-gutter), env(safe-area-inset-left));
+  margin: auto;
+  inline-size: min(840px, 100% - 2 * var(--room-gutter));
+  max-inline-size: calc(100% - max(var(--room-gutter), env(safe-area-inset-left)) - max(var(--room-gutter), env(safe-area-inset-right)));
+  max-block-size: calc(100vh - 2 * var(--room-gutter));
+  max-block-size: calc(100dvh - max(var(--room-gutter), env(safe-area-inset-top)) - max(var(--room-gutter), env(safe-area-inset-bottom)));
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border: 1px solid #414158;
+  padding: 0;
+  background: #11121c;
+  color: var(--ink);
+  color-scheme: dark;
+  overflow: hidden;
+  box-shadow: 5px 5px 0 #000;
+}
+
+.arcade-lobby .ready-room[open] { display: grid; }
+.arcade-lobby .ready-room::backdrop, .arcade-lobby .room-invite-dialog::backdrop {
+  background: #03040bdc;
+  backdrop-filter: blur(3px);
+}
+
+html:has(.ready-room:modal) { overflow: hidden; }
+
+.arcade-lobby .ready-room-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: var(--room-padding);
+}
+
+.arcade-lobby .ready-room-title .eyebrow { line-height: 1.5; display: block; overflow-wrap: anywhere; }
+.arcade-lobby .ready-room-title h2 { font-size: clamp(14px, 3vw, 22px); line-height: 1.4; margin-top: 6px; }
+.arcade-lobby .ready-room-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.arcade-lobby .ready-room-close { grid-column: 3; grid-row: 1; align-self: start; inline-size: 44px; block-size: 44px; }
+.arcade-lobby .ready-room .btn {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  height: auto;
+  padding: 8px 10px;
+  font-size: 8px;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: center;
+}
+.arcade-lobby .ready-room .btn svg { flex: none; }
+
+.arcade-lobby .ready-room-body {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+  padding-inline: var(--room-padding);
+}
+.arcade-lobby .ready-room .room-info { gap: 8px; padding-block: 8px; }
+.arcade-lobby .ready-room .code-box { min-width: 0; flex: 0 1 auto; padding: 6px 10px; }
+.arcade-lobby .ready-room .room-config { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); min-width: 0; flex: 1; }
+.arcade-lobby .ready-room .room-config > span { min-width: 0; padding-inline: 6px; overflow-wrap: anywhere; font-size: clamp(14px, 3vw, 19px); }
+.arcade-lobby .ready-room .room-player-head { gap: 6px; align-items: center; padding-block: 9px; line-height: 1.5; }
+
+.arcade-lobby .ready-room-roster {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #53546c #171823;
+  scrollbar-gutter: stable;
+  padding: 2px 4px 2px 2px;
+}
+.arcade-lobby .ready-room-roster:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px; }
+.arcade-lobby .ready-room .room-slots { grid-template-columns: repeat(auto-fill, minmax(min(100%, 122px), 1fr)); gap: 6px; }
+.arcade-lobby .ready-room :is(.player-tile, .empty-slot) {
+  height: auto;
+  min-height: 64px;
+  min-width: 0;
+  padding: 4px 6px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  justify-items: start;
+  gap: 4px 6px;
+}
+.arcade-lobby .ready-room .avatar-wrap { grid-row: span 3; align-self: center; }
+.arcade-lobby .ready-room .avatar-wrap img { display: block; width: 24px; height: 24px; }
+.arcade-lobby .ready-room .player-tile strong { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arcade-lobby .ready-room .player-tile .identity-flair { max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 9px; padding: 0 4px; }
+.arcade-lobby .ready-room .empty-slot strong { line-height: 1.5; text-transform: uppercase; }
+
+.arcade-lobby .ready-room-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  border-top: 1px solid #292a3b;
+  padding: 8px var(--room-padding);
+  margin-top: 6px;
+}
+.arcade-lobby .ready-room-footer .signal-note, .arcade-lobby .ready-room-footer .room-controls { min-width: 0; }
+.arcade-lobby .ready-room-footer .signal-note svg { flex: none; }
+.arcade-lobby .ready-room-footer .room-controls { justify-content: flex-end; flex-wrap: wrap; gap: 4px 8px; }
+.arcade-lobby .ready-room-footer .wait-label { line-height: 1.5; }
+
+.arcade-lobby .room-invite-dialog {
+  position: fixed;
+  inset: 12px;
+  margin: auto;
+  width: min(480px, 100% - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  padding: 16px;
+  background: #172834;
+  border: 1px solid #6c9cac;
+  border-radius: 12px;
+  color: #fff;
+}
+
+@media (max-width: 520px) {
+  .arcade-lobby .ready-room-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .arcade-lobby .ready-room-close { grid-column: 2; }
+  .arcade-lobby .ready-room-actions { grid-column: 1 / -1; }
+  .arcade-lobby .ready-room-actions .btn { flex: 1; }
+  .arcade-lobby .ready-room .room-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .arcade-lobby .ready-room-footer .signal-note small { display: none; }
+}
+
+@media (max-height: 430px) {
+  .arcade-lobby .ready-room { --room-padding: 8px; }
+  .arcade-lobby .ready-room-title h2 { margin-top: 2px; }
+  .arcade-lobby .ready-room .room-player-head { padding-block: 5px; }
+  .arcade-lobby .ready-room-footer .signal-note small { display: none; }
+}
