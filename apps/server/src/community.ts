@@ -21,7 +21,7 @@ async function communityWithMembership(communitySlug:string,userId:string) {
   const found = await pool.query(`SELECT c.id,c.slug,c.name,c.description,c.type,c.visibility,c.created_at AS "createdAt",
     (SELECT count(*)::int FROM community_memberships WHERE community_id=c.id) AS "memberCount",
     m.role AS "viewerRole",m.auto_joined AS "autoJoined"
-    FROM communities c LEFT JOIN community_memberships m ON m.community_id=c.id AND m.user_id=$2 WHERE c.slug=$1`,[communitySlug,userId]);
+    FROM communities c LEFT JOIN community_memberships m ON m.community_id=c.id AND m.user_id=$2 WHERE c.slug=$1 AND c.archived_at IS NULL`,[communitySlug,userId]);
   return found.rows[0];
 }
 function canSee(community:any) { return community.visibility==='public'||Boolean(community.viewerRole); }
@@ -40,7 +40,7 @@ export function communityRoutes(app:FastifyInstance) {
       (SELECT count(*)::int FROM community_memberships WHERE community_id=c.id) AS "memberCount",
       m.role AS "viewerRole",m.auto_joined AS "autoJoined"
       FROM communities c LEFT JOIN community_memberships m ON m.community_id=c.id AND m.user_id=$1
-      WHERE (c.visibility='public' OR m.id IS NOT NULL) AND ($2::text IS NULL OR c.type=$2)
+      WHERE c.archived_at IS NULL AND (c.visibility='public' OR m.id IS NOT NULL) AND ($2::text IS NULL OR c.type=$2)
         AND ($3::text IS NULL OR position(lower($3) in lower(c.name))>0 OR position(lower($3) in lower(c.description))>0)
       ORDER BY CASE WHEN c.type='college_wide' THEN 0 ELSE 1 END,c.name`,[user.id,parsed.data.type??null,parsed.data.q||null]);
     return {items:rows.rows};
@@ -56,6 +56,13 @@ export function communityRoutes(app:FastifyInstance) {
       AND (u.id=$2 OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$2)))
       ORDER BY m.joined_at,m.id LIMIT 10`,[community.id,user.id]);
     return {...community,members:preview.rows};
+  });
+
+  app.post('/api/communities/:slug/report',async(request,reply)=>{
+    const user=await viewer(app,request,reply);if(!user)return reply;
+    const body=z.object({reason:z.string().trim().min(3).max(500)}).strict().safeParse(request.body);if(!body.success)return fail(reply,400,'INVALID_REASON');
+    const group=await communityWithMembership((request.params as {slug:string}).slug,user.id);if(!group||!canSee(group))return fail(reply,404,'COMMUNITY_NOT_FOUND');
+    await pool.query('INSERT INTO community_reports(community_id,reporter_id,reason) VALUES($1,$2,$3) ON CONFLICT(community_id,reporter_id) DO UPDATE SET reason=excluded.reason,created_at=now()',[group.id,user.id,body.data.reason]);return reply.code(202).send({ok:true});
   });
 
   app.post('/api/communities',async(request,reply)=>{

@@ -9,6 +9,7 @@ import { mailer } from "./services/mailer.js";
 import { otpEmail } from './services/otpEmail.js';
 import { createWithGeneratedVisibleName, isVisibleNameConflict, realNameFromCollegeEmail } from './services/studentIdentity.js';
 import { autoJoinDefaults } from "./services/communityService.js";
+import {setting} from './platformPolicy.js';
 
 export const branches = ["it", "ce", "extc", "mech", "civil", "electrical", "aids", "ecs"] as const;
 const emailPattern = /^([a-z][a-z0-9]*)\.([a-z][a-z0-9]*)_([a-z]+)_(20\d{2})@([a-z0-9.-]+)$/;
@@ -30,6 +31,7 @@ type Purpose = "verify_email" | "recover_password";
 const challengeHash = (userId: string, purpose: Purpose, code: string) => createHmac("sha256", challengeSecret || jwtSecret).update(`${userId}:${purpose}:${code}`).digest("hex");
 const throttleKey = (value: string) => createHash("sha256").update(value).digest("hex");
 async function limited(request: FastifyRequest, reply: FastifyReply, action: string, identity: string, max: number, seconds: number) {
+  max*=Number(await setting('auth_rate_multiplier'));
   const limits=identity==='ip'?[{key:`auth:rate:${action}:ip:${throttleKey(request.ip)}`,max}]:[
     {key:`auth:rate:${action}:ip:${throttleKey(request.ip)}`,max:Math.max(max*10,60)},
     {key:`auth:rate:${action}:account:${throttleKey(identity)}`,max}
@@ -79,7 +81,7 @@ function error(reply: FastifyReply, status: number, code: string, field?: string
 export async function session(app: FastifyInstance, request: FastifyRequest): Promise<Account | null> {
   try {
     const claims = await request.jwtVerify<{ id?: string; sub?: string; jti: string }>();
-    const result = await pool.query(`${selectAccount} AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions s WHERE s.id=$2 AND s.user_id=users.id AND s.revoked_at IS NULL AND s.expires_at>now())`, [claims.id??claims.sub, claims.jti]);
+    const result = await pool.query(`${selectAccount} AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now()) AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions s WHERE s.id=$2 AND s.user_id=users.id AND s.revoked_at IS NULL AND s.expires_at>now())`, [claims.id??claims.sub, claims.jti]);
     return result.rows[0] ?? null;
   } catch { return null; }
 }
@@ -120,11 +122,12 @@ export function authRoutes(app: FastifyInstance) {
     const parsed = z.object({ email: z.string(), password: z.string() }).safeParse(request.body);
     if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
     if (await limited(request, reply, "login", parsed.data.email, 10, 900)) return;
-    const result = await pool.query(`SELECT id,('student_'||left(replace(id::text,'-',''),8)) AS username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair,password_hash,email_verified_at,access_approved_at FROM users WHERE email=$1`, [parsed.data.email]);
+    const result = await pool.query(`SELECT id,('student_'||left(replace(id::text,'-',''),8)) AS username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair,password_hash,email_verified_at,access_approved_at,banned_at,suspended_until FROM users WHERE email=$1`, [parsed.data.email]);
     const row = result.rows[0];
     if (!await verifyCredentials(parsed.data.password, row?.password_hash)) return error(reply, 401, "INVALID_CREDENTIALS");
     if (!row.email_verified_at && !row.access_approved_at) return error(reply, 403, "EMAIL_VERIFICATION_REQUIRED");
-    const { password_hash: _, email_verified_at: _verified, access_approved_at: _approved, ...account } = row;
+    if(row.banned_at||row.suspended_until&&new Date(row.suspended_until).getTime()>Date.now())return error(reply,403,'ACCOUNT_RESTRICTED');
+    const { password_hash: _, email_verified_at: _verified, access_approved_at: _approved,banned_at:_banned,suspended_until:_suspended, ...account } = row;
     return issue(app, reply, account);
   });
   app.post("/api/auth/verification/resend", async (request, reply) => {
@@ -198,10 +201,10 @@ export function authRoutes(app: FastifyInstance) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const found = await client.query("SELECT s.*,u.id AS uid FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 FOR UPDATE OF u", [sid]);
+      const found = await client.query("SELECT s.*,u.id AS uid,u.banned_at,u.suspended_until FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 FOR UPDATE OF u", [sid]);
       const old = found.rows[0];
       if (!old || !await verifyCredentials(secret, old.refresh_token_hash)) { await client.query("ROLLBACK"); return error(reply, 401, "INVALID_REFRESH"); }
-      if (old.revoked_at || new Date(old.expires_at).getTime() <= Date.now()) { await client.query("UPDATE user_sessions SET revoked_at=now() WHERE family_id=$1", [old.family_id]); await client.query("COMMIT"); return error(reply, 401, "INVALID_REFRESH"); }
+      if (old.revoked_at || old.banned_at || old.suspended_until&&new Date(old.suspended_until).getTime()>Date.now() || new Date(old.expires_at).getTime() <= Date.now()) { await client.query("UPDATE user_sessions SET revoked_at=now() WHERE family_id=$1", [old.family_id]); await client.query("COMMIT"); return error(reply, 401, "INVALID_REFRESH"); }
       await client.query("UPDATE user_sessions SET revoked_at=now() WHERE id=$1", [sid]);
       const account = await client.query(selectAccount, [old.uid]);
       const result = await issue(app, reply, account.rows[0], old.family_id, client);

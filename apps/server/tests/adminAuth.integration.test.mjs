@@ -17,6 +17,18 @@ test('student sessions cannot enter admin routes and Gmail cannot enroll as stud
     await pool.query("INSERT INTO user_sessions(id,user_id,family_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,'test',now()+interval '1 hour')",[sessionId,id,randomUUID()]);
     const token=app.jwt.sign({id,jti:sessionId});
     const denied=await fetch(`${base}/api/admin/me`,{headers:{authorization:`Bearer ${token}`}});assert.equal(denied.status,403);
+    const guarded=[
+      ['GET','/overview'],['GET','/reports'],['GET','/users'],['GET','/settings'],['GET','/audit'],
+      ['GET','/games'],['GET','/rooms'],['GET','/matches'],['GET','/leaderboards'],
+      ['GET','/communities'],['GET','/tournaments'],
+      ['POST',`/users/${id}/action`],['PATCH','/settings/registration_open'],
+      ['PATCH','/games/slither'],['POST','/communities'],['POST','/tournaments'],
+      ['POST',`/posts/${id}/reveal-author`],['POST',`/matches/${id}/exclusion`]
+    ];
+    for(const [method,path] of guarded){
+      const response=await fetch(`${base}/api/admin${path}`,{method,headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},...(method==='GET'?{}:{body:'{}'})});
+      assert.equal(response.status,403,`${method} ${path} must reject ordinary students`);
+    }
     const wrongLogin=await fetch(`${base}/api/admin/auth/login`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'ordinary.user@gmail.com',password:'not-the-password'})});assert.equal(wrongLogin.status,401);
   }finally{await pool.query('DELETE FROM users WHERE id=$1',[id]);await app.close();await pool.end();redis.disconnect();}
 });

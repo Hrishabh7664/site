@@ -5,6 +5,9 @@ import jwt from "@fastify/jwt";
 import cookie from "@fastify/cookie";
 import { authRoutes, session } from "./auth.js";
 import { adminAuthRoutes } from './adminAuth.js';
+import { adminRoutes,setAdminIO } from './adminRoutes.js';
+import {adminOperations} from './adminOperations.js';
+import {setting} from './platformPolicy.js';
 import { jwtSecret } from "./config.js";
 import { profileRoutes } from "./profile.js";
 import { communityRoutes } from "./community.js";
@@ -22,13 +25,28 @@ import { recordMatchResult, ResultError, interruptFailedMatches } from "./gameRe
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
-import { createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
+import { availableGames,createRoom, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
 
 // The only public ingress is one Nginx hop; use the client IP it appends for auth limits.
 const app=Fastify({logger:true,trustProxy:(_address,hop)=>hop===0});
 const port=Number(process.env.PORT??3000); const secret=jwtSecret;
-await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}}); authRoutes(app); adminAuthRoutes(app); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
-const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);setNotificationIO(io);
+await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}});
+app.addHook('preHandler',async(request,reply)=>{
+  const path=request.url.split('?')[0]??'';
+  if(path.startsWith('/api/admin/')||path==='/api/health'||path.startsWith('/api/internal/'))return;
+  if(await setting('maintenance_mode'))return reply.code(503).send({error:{code:'MAINTENANCE_MODE'}});
+  if(request.method!=='POST'&&request.method!=='PUT'&&request.method!=='PATCH')return;
+  if(path==='/api/auth/register'&&!(await setting('registration_open')))return reply.code(503).send({error:{code:'REGISTRATION_CLOSED'}});
+  if(path.startsWith('/api/conversations')&&!(await setting('messaging_enabled')))return reply.code(403).send({error:{code:'MESSAGING_DISABLED'}});
+  if(path.startsWith('/api/media')&&!(await setting('uploads_enabled')))return reply.code(403).send({error:{code:'UPLOADS_DISABLED'}});
+  const contentCreate=path==='/api/posts'||path==='/api/confessions'||path==='/api/college-corner';
+  if(contentCreate&&!(await setting('posts_enabled')))return reply.code(403).send({error:{code:'POSTS_DISABLED'}});
+  if(path==='/api/confessions'||contentCreate&&(request.body as {anonymous?:boolean}|null)?.anonymous===true){if(!(await setting('anonymous_posts_enabled')))return reply.code(403).send({error:{code:'ANONYMOUS_POSTS_DISABLED'}});}
+  if(contentCreate&&typeof (request.body as {body?:unknown}|null)?.body==='string'&&String((request.body as {body:string}).body).length>Number(await setting('max_post_length')))return reply.code(400).send({error:{code:'POST_TOO_LONG'}});
+  if(path==='/api/communities'&&!(await setting('community_creation_enabled')))return reply.code(403).send({error:{code:'COMMUNITY_CREATION_DISABLED'}});
+});
+authRoutes(app); adminAuthRoutes(app); await app.register(adminRoutes,{prefix:'/api/admin'});await app.register(adminOperations,{prefix:'/api/admin'}); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
+const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);setNotificationIO(io);setAdminIO(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
 app.decorateRequest("player", null as unknown as PlayerSummary);
 type AuthRequest=FastifyRequest;
@@ -37,7 +55,7 @@ const auth={preHandler:(app as any).authenticate};
 function failure(error:unknown,reply:any){const m=error instanceof Error?error.message:"INTERNAL_ERROR"; const map:Record<string,[number,string]>={ROOM_NOT_FOUND:[404,"Room not found or expired."],ROOM_STARTED:[409,"That room has already started."],ROOM_PRIVATE:[403,"Use the exact room code to join this private room."],ROOM_FULL:[409,"That room is full."],HOST_ONLY:[403,"Only the host can start the match."],NOT_IN_ROOM:[403,"You are not in this room."],HOST_ALWAYS_READY:[400,"The host is ready automatically."],PLAYERS_NOT_READY:[409,"Wait for every player to ready up."],GAME_UNAVAILABLE:[404,"That game is not available yet."],GAME_SERVER_UNAVAILABLE:[503,"No game server has room for this match."],USER_IN_OTHER_ROOM:[409,"Leave your current room before joining another."],INVALID_INPUT:[400,"Check the supplied values."],CODE_GENERATION_FAILED:[500,"Could not create a room code."]}; const [status,message]=map[m]??[500,"Something went wrong."]; return reply.code(status).send({error:{code:m,message}}); }
 const createSchema=z.object({gameId:z.string(),map:z.string().min(1).max(40),mode:z.string().min(1).max(24),visibility:z.enum(["public","private"]),maxPlayers:z.number().int().min(1).max(40)});
 app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.ping();r=true;}catch{} try{await pool.query("SELECT 1");d=true;}catch{} return reply.code(r&&d?200:503).send({ok:r&&d,redis:r,db:d});});
-app.get("/api/games",async()=>gameList);
+app.get("/api/games",async()=>availableGames());
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
 app.get('/api/presence',auth,async()=>presenceSnapshot());
 function validGameSecret(value:unknown){const expected=process.env.GAME_INTERNAL_SECRET??"";if(typeof value!=="string"||expected.length<32)return false;const supplied=Buffer.from(value),secret=Buffer.from(expected);return supplied.length===secret.length&&timingSafeEqual(supplied,secret);}
@@ -60,9 +78,21 @@ app.get("/api/matches",auth,async(req:AuthRequest,reply)=>{const parsed=z.object
   const found=await pool.query(`SELECT m.id,m.game_id AS "gameId",m.map,m.mode,m.status,m.started_at AS "startedAt",m.ended_at AS "endedAt",p.score::float8 AS score,p.rank,p.winner FROM game_match_participants p JOIN game_matches m ON m.id=p.match_id WHERE p.user_id=$1 AND ($2::timestamptz IS NULL OR (m.started_at,m.id)<($2::timestamptz,$3::uuid)) ORDER BY m.started_at DESC,m.id DESC LIMIT $4`,[req.player.id,time,id,parsed.data.limit+1]);
   const rows=found.rows.slice(0,parsed.data.limit);const last=rows.at(-1);return {matches:rows,nextCursor:found.rows.length>parsed.data.limit&&last?Buffer.from(`${(last.startedAt as Date).toISOString()}|${last.id}`).toString("base64url"):null};
 });
+app.post('/api/matches/:id/report',auth,async(req:AuthRequest,reply)=>{const matchId=z.string().uuid().safeParse((req.params as {id:string}).id),body=z.object({reportedId:z.string().uuid(),reason:z.string().trim().min(3).max(500)}).strict().safeParse(req.body);
+  if(!matchId.success||!body.success||body.data.reportedId===req.player.id)return reply.code(400).send({error:{code:'INVALID_REPORT'}});
+  const participants=await pool.query('SELECT user_id FROM game_match_participants WHERE match_id=$1 AND user_id IN ($2,$3)',[matchId.data,req.player.id,body.data.reportedId]);if(participants.rowCount!==2)return reply.code(403).send({error:{code:'MATCH_PARTICIPANT_REQUIRED'}});
+  await pool.query('INSERT INTO game_reports(match_id,reporter_id,reported_id,reason) VALUES($1,$2,$3,$4) ON CONFLICT(match_id,reporter_id,reported_id) DO UPDATE SET reason=excluded.reason,created_at=now()',[matchId.data,req.player.id,body.data.reportedId,body.data.reason]);return reply.code(202).send({ok:true});
+});
+app.get('/api/tournaments',auth,async()=>{const found=await pool.query("SELECT id,title,game_id AS \"gameId\",starts_at AS \"startsAt\",status,rules FROM tournaments WHERE status IN ('scheduled','open') ORDER BY starts_at LIMIT 100");return {items:found.rows};});
+app.post('/api/tournaments/:id/join',auth,async(req:AuthRequest,reply)=>{const id=z.string().uuid().safeParse((req.params as {id:string}).id);if(!id.success)return reply.code(400).send({error:{code:'INVALID_TOURNAMENT'}});
+  const client=await pool.connect();try{await client.query('BEGIN');const found=await client.query("SELECT status,rules FROM tournaments WHERE id=$1 FOR UPDATE",[id.data]);if(!found.rowCount||found.rows[0].status!=='open'){await client.query('ROLLBACK');return reply.code(409).send({error:{code:'TOURNAMENT_CLOSED'}});}
+    const count=await client.query('SELECT count(*)::int AS count FROM tournament_entries WHERE tournament_id=$1',[id.data]);if(count.rows[0].count>=Number(found.rows[0].rules.maxEntrants)){await client.query('ROLLBACK');return reply.code(409).send({error:{code:'TOURNAMENT_FULL'}});}
+    await client.query('INSERT INTO tournament_entries(tournament_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[id.data,req.player.id]);await client.query('COMMIT');return {ok:true};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
 app.get("/api/rooms",auth,async(req:any)=>({rooms:await listRooms(String(req.query.gameId??""))}));
 app.get("/api/rooms/code/:code",auth,async(req:any,reply)=>{const room=await getRoom(String(req.params.code).toUpperCase());return room??reply.code(404).send({error:{code:"ROOM_NOT_FOUND",message:"Room not found or expired."}});});
-app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=gameList.find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||!game.maps.includes(p.data.map)||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});
+app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=(await availableGames()).find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||!game.maps.includes(p.data.map)||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/join",auth,async(req:AuthRequest,reply)=>{try{const room=await joinRoom((req.params as any).code,req.player);io.to(`room:${room.code}`).emit("room:state",room);return room;}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/leave",auth,async(req:AuthRequest,reply)=>{try{return await leaveRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/ready",auth,async(req:AuthRequest,reply)=>{try{return await setReady((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
@@ -75,13 +105,13 @@ await redis.del('presence:users','presence:arcade');
 const userSockets=new Map<string,Set<string>>(),arcadeSockets=new Map<string,Set<string>>(); let presenceTimer:NodeJS.Timeout|undefined;
 async function broadcastPresence(){clearTimeout(presenceTimer);presenceTimer=setTimeout(()=>{void presenceSnapshot().then(value=>io.emit('presence:update',value)).catch(()=>{});},500);}
 async function leaveArcade(userId:string,socketId:string){const active=arcadeSockets.get(userId);active?.delete(socketId);if(active&&!active.size){arcadeSockets.delete(userId);await redis.srem('presence:arcade',userId);await broadcastPresence();}}
-io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id?:string;sub?:string;jti:string}>(token);const result=await pool.query('SELECT id,(\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username,name,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions WHERE id=$2 AND user_id=users.id AND revoked_at IS NULL AND expires_at>now())',[claims.id??claims.sub,claims.jti]);const account=result.rows[0];if(!account?.name||!account?.displayName)throw new Error();delete account.name;socket.data.user=account as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
+io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id?:string;sub?:string;jti:string}>(token);const result=await pool.query('SELECT id,(\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username,name,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users WHERE id=$1 AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now()) AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions WHERE id=$2 AND user_id=users.id AND revoked_at IS NULL AND expires_at>now())',[claims.id??claims.sub,claims.jti]);const account=result.rows[0];if(!account?.name||!account?.displayName)throw new Error();delete account.name;socket.data.user=account as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
 io.on("connection",async socket=>{const user=socket.data.user as PlayerSummary;socket.join(`user:${user.id}`);const sockets=userSockets.get(user.id)??new Set<string>();sockets.add(socket.id);userSockets.set(user.id,sockets);if(sockets.size===1){await redis.multi().sadd("presence:users",user.id).expire("presence:users",86400).exec();await emitMemberPresence(user.id,true);}await broadcastPresence();
  socket.on('arcade:enter',async()=>{const active=arcadeSockets.get(user.id)??new Set<string>();active.add(socket.id);arcadeSockets.set(user.id,active);if(active.size===1)await redis.sadd('presence:arcade',user.id);await broadcastPresence();});
  socket.on('arcade:leave',async()=>leaveArcade(user.id,socket.id));
  socket.on("conversation:subscribe",async({conversationId}:{conversationId:string},ack?: (value:unknown)=>void)=>{if(!await membership(String(conversationId),user.id)){ack?.({ok:false,error:"CONVERSATION_FORBIDDEN"});return;}socket.join(`conversation:${conversationId}`);ack?.({ok:true});});
  socket.on("conversation:unsubscribe",({conversationId}:{conversationId:string})=>socket.leave(`conversation:${String(conversationId)}`));
- socket.on("message:send",async({conversationId,message}:{conversationId:string;message:unknown},ack?: (value:unknown)=>void)=>{try{const created=await createMessage(String(conversationId),user.id,message);ack?.({ok:true,message:created});}catch(cause){ack?.({ok:false,error:(cause as Error).message});}});
+ socket.on("message:send",async({conversationId,message}:{conversationId:string;message:unknown},ack?: (value:unknown)=>void)=>{try{if(!(await setting('messaging_enabled'))){ack?.({ok:false,error:'MESSAGING_DISABLED'});return;}const created=await createMessage(String(conversationId),user.id,message);ack?.({ok:true,message:created});}catch(cause){ack?.({ok:false,error:(cause as Error).message});}});
  socket.on("message:typing",async({conversationId,active}:{conversationId:string;active:boolean},ack?: (value:unknown)=>void)=>{const ok=await emitTyping(String(conversationId),user.id,active===true);ack?.({ok});});
  socket.on("room:subscribe",async({code}:{code:string})=>{const room=await getRoom(String(code).toUpperCase());if(!room?.players.some(p=>p.id===user.id))return;socket.join(`room:${room.code}`);socket.emit("room:state",room);});socket.on("room:unsubscribe",({code}:{code:string})=>socket.leave(`room:${String(code).toUpperCase()}`));
  socket.on("disconnect",async()=>{await leaveArcade(user.id,socket.id);const current=userSockets.get(user.id);current?.delete(socket.id);if(!current?.size){userSockets.delete(user.id);await redis.srem("presence:users",user.id);await emitMemberPresence(user.id,false);await leaveCurrent(user.id);}await broadcastPresence();});

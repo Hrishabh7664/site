@@ -6,6 +6,7 @@ import { session } from './auth.js';
 import { detectMime, mediaStorage } from './services/mediaStorage.js';
 import { drainMediaCleanup, enqueueMediaDeletion } from './services/mediaCleanup.js';
 import { ensureAcademicMemberships } from './services/communityService.js';
+import {setting} from './platformPolicy.js';
 
 function fail(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function user(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const account=await session(app,request);if(!account){fail(reply,401,'UNAUTHORIZED');return null;}await ensureAcademicMemberships(account.id);return account;}
@@ -13,7 +14,7 @@ export function mediaRoutes(app:FastifyInstance){
   app.addContentTypeParser('application/octet-stream',{parseAs:'buffer'},(_request,body,done)=>done(null,body));
   app.post('/api/media',{bodyLimit:5242880},async(request,reply)=>{
     const account=await user(app,request,reply);if(!account)return reply;
-    const data=request.body;if(!Buffer.isBuffer(data)||data.length<1||data.length>5242880)return fail(reply,400,'INVALID_SIZE');
+    const data=request.body;if(!Buffer.isBuffer(data)||data.length<1||data.length>Number(await setting('max_upload_bytes')))return fail(reply,400,'INVALID_SIZE');
     const mime=detectMime(data);if(!mime)return fail(reply,400,'INVALID_FILE_TYPE');
     const staged=await pool.query(`SELECT count(*)::int AS count FROM media_assets a WHERE a.owner_id=$1 AND a.created_at>now()-interval '1 day' AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id) AND NOT EXISTS(SELECT 1 FROM messages msg WHERE msg.asset_id=a.id)`,[account.id]);
     if(staged.rows[0].count>=20)return fail(reply,429,'STAGED_UPLOAD_LIMIT');

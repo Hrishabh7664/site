@@ -61,6 +61,9 @@ services:
       GCS_BUCKET: ${GCS_BUCKET:-}
       GAME_INTERNAL_SECRET: ${GAME_INTERNAL_SECRET:-development-only-game-internal-secret-change-me}
       GAME_PUBLIC_SERVER_IDS: ${GAME_PUBLIC_SERVER_IDS:-local-1,local-2}
+      ADMIN_WEB_HEALTH_URL: http://web/
+      ADMIN_GATEWAY_HEALTH_URL: http://gateway/
+      ADMIN_GAME_HEALTH_URL: http://game-server:3100/health
     depends_on:
       migrate:
         condition: service_completed_successfully

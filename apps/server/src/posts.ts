@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import {setting} from './platformPolicy.js';
 import { pool } from './db/clients.js';
 import { session } from './auth.js';
 import { drainMediaCleanup, enqueueMediaDeletion } from './services/mediaCleanup.js';
@@ -220,6 +221,7 @@ export function postRoutes(app:FastifyInstance){
     const {body,parentId}=parsed.data;
     const confession=await pool.query('SELECT 1 FROM confessions WHERE post_id=$1',[id]);
     const anonymous=Boolean(confession.rowCount)||parsed.data.anonymous;
+    if(anonymous&&!(await setting('anonymous_posts_enabled')))return error(reply,403,'ANONYMOUS_POSTS_DISABLED');
     if(parentId){const parent=await pool.query('SELECT 1 FROM post_comments WHERE id=$1 AND post_id=$2 AND deleted_at IS NULL',[parentId,id]);if(!parent.rowCount)return error(reply,400,'INVALID_PARENT');}
     const client=await pool.connect();try{await client.query('BEGIN');const inserted=await client.query('INSERT INTO post_comments(post_id,parent_id,author_id,anonymous,body) VALUES($1,$2,$3,$4,$5) RETURNING id',[id,parentId??null,anonymous?null:user.id,anonymous,body]);
       const commentId=inserted.rows[0].id;if(anonymous)await client.query('INSERT INTO anonymous_comment_authors(comment_id,user_id) VALUES($1,$2)',[commentId,user.id]);await client.query('COMMIT');

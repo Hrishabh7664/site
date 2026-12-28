@@ -19,8 +19,13 @@ export async function autoJoinDefaults(userId: string, branch: string, admission
   await db.query(`DELETE FROM community_memberships m USING communities c WHERE m.community_id=c.id AND m.user_id=$1 AND m.auto_joined=true
     AND (c.slug LIKE 'academic-year-%' OR c.slug LIKE 'division-%') AND NOT (c.slug=ANY($2::text[]))`,[userId,slugs]);
   const result = await db.query(`INSERT INTO community_memberships(community_id,user_id,auto_joined)
-    SELECT id,$1,true FROM communities WHERE slug=ANY($2::text[])
+    SELECT id,$1,true FROM communities WHERE slug=ANY($2::text[]) AND archived_at IS NULL
     ON CONFLICT(community_id,user_id) DO NOTHING RETURNING community_id`, [userId, slugs]);
+  await db.query(`DELETE FROM community_memberships m USING academic_eligibility_overrides o
+    WHERE m.community_id=o.community_id AND m.user_id=o.user_id AND o.user_id=$1 AND o.decision='deny'`,[userId]);
+  await db.query(`INSERT INTO community_memberships(community_id,user_id,auto_joined)
+    SELECT o.community_id,o.user_id,true FROM academic_eligibility_overrides o JOIN communities c ON c.id=o.community_id
+    WHERE o.user_id=$1 AND o.decision='allow' AND c.archived_at IS NULL ON CONFLICT(community_id,user_id) DO NOTHING`,[userId]);
   return result.rowCount ?? 0;
 }
 

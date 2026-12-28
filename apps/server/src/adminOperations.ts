@@ -1,0 +1,89 @@
+import type {FastifyInstance,FastifyPluginAsync,FastifyReply,FastifyRequest} from 'fastify';
+import {z} from 'zod';
+import {pool,redis} from './db/clients.js';
+import {guildMaster} from './adminSecurity.js';
+import {audit,transaction} from './adminRoutes.js';
+import {gameList,getRoom,leaveRoom} from './services/roomService.js';
+import {autoJoinDefaults,invalidateAcademicMemberships} from './services/communityService.js';
+
+const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
+const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
+const actor=(request:FastifyRequest)=>String((request as FastifyRequest & {adminId:string}).adminId);
+export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
+  app.addHook('preHandler',async(request,reply)=>{const account=await guildMaster(app,request,reply);if(account)(request as FastifyRequest & {adminId:string}).adminId=account.id;});
+  app.get('/games',async()=>{const found=await pool.query('SELECT game_id,enabled,competitive_enabled,updated_at AS "updatedAt" FROM game_controls');return {items:gameList.map(game=>({...game,...found.rows.find(row=>row.game_id===game.id)}))};});
+  app.patch('/games/:id',async(request,reply)=>{
+    const id=String((request.params as {id:string}).id),body=z.object({enabled:z.boolean().optional(),competitiveEnabled:z.boolean().optional(),reason}).strict().safeParse(request.body);
+    const game=gameList.find(item=>item.id===id);if(!game||!body.success||body.data.enabled===undefined&&body.data.competitiveEnabled===undefined)return fail(reply,400,'INVALID_INPUT');
+    if(game.status!=='active'&&(body.data.enabled||body.data.competitiveEnabled))return fail(reply,409,'GAME_NOT_IMPLEMENTED');
+    await transaction(async client=>{await client.query('UPDATE game_controls SET enabled=coalesce($2,enabled),competitive_enabled=coalesce($3,competitive_enabled),updated_by=$4,updated_at=now() WHERE game_id=$1',[id,body.data.enabled??null,body.data.competitiveEnabled??null,actor(request)]);
+      await audit(client,actor(request),'game_control','game',id,body.data.reason,{enabled:body.data.enabled,competitiveEnabled:body.data.competitiveEnabled});});return {ok:true};
+  });
+  app.get('/rooms',async()=>{let cursor='0';const items=[];do{const [next,keys]=await redis.scan(cursor,'MATCH','room:*','COUNT',100);cursor=next;for(const key of keys){if(!/^room:[A-Z0-9]{6}$/.test(key))continue;const raw=await redis.get(key);if(raw)try{const room=JSON.parse(raw);items.push({code:room.code,gameId:room.gameId,status:room.status,visibility:room.visibility,players:room.players?.length??0,hostId:room.hostId});}catch{}}}while(cursor!=='0');return {items};});
+  app.post('/rooms/:code/close',async(request,reply)=>{
+    const code=String((request.params as {code:string}).code).toUpperCase(),body=z.object({reason,confirm:z.literal('CLOSE')}).safeParse(request.body);if(!/^[A-Z0-9]{6}$/.test(code)||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const room=await getRoom(code);if(!room)return fail(reply,404,'ROOM_NOT_FOUND');if(room.status!=='waiting')return fail(reply,409,'ACTIVE_MATCH_CANNOT_BE_CLOSED_HERE');
+    await leaveRoom(code,room.hostId);await transaction(client=>audit(client,actor(request),'room_close','room',code,body.data.reason,{gameId:room.gameId}));return {ok:true};
+  });
+  app.get('/matches',async()=>{const found=await pool.query(`SELECT g.id,g.game_id AS "gameId",g.room_code AS "roomCode",g.status,g.started_at AS "startedAt",g.ended_at AS "endedAt",
+    (SELECT count(*)::int FROM game_reports r WHERE r.match_id=g.id) AS reports, e.match_id IS NOT NULL AS excluded
+    FROM game_matches g LEFT JOIN leaderboard_exclusions e ON e.match_id=g.id ORDER BY g.started_at DESC LIMIT 100`);return {items:found.rows};});
+  app.get('/leaderboards',async(request,reply)=>{const gameId=z.string().max(24).safeParse((request.query as {gameId?:string}).gameId??'slither');if(!gameId.success)return fail(reply,400,'INVALID_GAME');
+    const found=await pool.query(`SELECT p.user_id AS id,u.visible_name AS "visibleName",count(*)::int AS matches,sum(p.score)::float8 AS score,sum(CASE WHEN p.winner THEN 1 ELSE 0 END)::int AS wins
+      FROM game_match_participants p JOIN game_matches g ON g.id=p.match_id JOIN users u ON u.id=p.user_id LEFT JOIN leaderboard_exclusions e ON e.match_id=g.id
+      WHERE g.game_id=$1 AND g.status='completed' AND e.match_id IS NULL GROUP BY p.user_id,u.visible_name ORDER BY wins DESC,score DESC LIMIT 100`,[gameId.data]);return {items:found.rows};});
+  app.post('/matches/:id/exclusion',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({excluded:z.boolean(),reason,confirm:z.literal('UPDATE')}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const done=await transaction(async client=>{const match=await client.query('SELECT id FROM game_matches WHERE id=$1',[id.data]);if(!match.rowCount)return false;
+      if(body.data.excluded)await client.query('INSERT INTO leaderboard_exclusions(match_id,reason,created_by) VALUES($1,$2,$3) ON CONFLICT(match_id) DO UPDATE SET reason=excluded.reason,created_by=excluded.created_by,created_at=now()',[id.data,body.data.reason,actor(request)]);
+      else await client.query('DELETE FROM leaderboard_exclusions WHERE match_id=$1',[id.data]);await audit(client,actor(request),body.data.excluded?'leaderboard_exclude':'leaderboard_restore','match',id.data,body.data.reason);return true;});return done?{ok:true}:fail(reply,404,'MATCH_NOT_FOUND');
+  });
+  app.get('/communities',async()=>{const found=await pool.query(`SELECT c.id,c.slug,c.name,c.description,c.type,c.visibility,c.rules,c.archived_at AS "archivedAt",count(m.id)::int AS members
+    FROM communities c LEFT JOIN community_memberships m ON m.community_id=c.id GROUP BY c.id ORDER BY c.type,c.name LIMIT 200`);return {items:found.rows};});
+  app.post('/communities',async(request,reply)=>{
+    const body=z.object({slug:z.string().regex(/^[a-z0-9-]{3,80}$/),name:z.string().trim().min(3).max(120),description:z.string().max(1000).default(''),type:z.enum(['custom','interest','technical']),visibility:z.enum(['public','private']).default('public'),rules:z.string().max(5000).default(''),reason}).strict().safeParse(request.body);if(!body.success)return fail(reply,400,'INVALID_INPUT');
+    const created=await transaction(async client=>{const found=await client.query('INSERT INTO communities(slug,name,description,type,visibility,rules,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',[body.data.slug,body.data.name,body.data.description,body.data.type,body.data.visibility,body.data.rules,actor(request)]);
+      await audit(client,actor(request),'community_create','community',found.rows[0].id,body.data.reason);return found.rows[0];});return reply.code(201).send(created);
+  });
+  app.patch('/communities/:id',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({name:z.string().trim().min(3).max(120).optional(),description:z.string().max(1000).optional(),rules:z.string().max(5000).optional(),visibility:z.enum(['public','private']).optional(),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const changed=await transaction(async client=>{const found=await client.query('SELECT type FROM communities WHERE id=$1 FOR UPDATE',[id.data]);if(!found.rowCount)return false;
+      if(body.data.visibility&&['branch','year','division'].includes(found.rows[0].type)&&body.data.visibility!=='private')return false;
+      await client.query('UPDATE communities SET name=coalesce($2,name),description=coalesce($3,description),rules=coalesce($4,rules),visibility=coalesce($5,visibility) WHERE id=$1',[id.data,body.data.name??null,body.data.description??null,body.data.rules??null,body.data.visibility??null]);
+      await audit(client,actor(request),'community_edit','community',id.data,body.data.reason);return true;});return changed?{ok:true}:fail(reply,404,'COMMUNITY_NOT_FOUND_OR_PROTECTED');
+  });
+  app.post('/communities/:id/archive',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({archived:z.boolean(),reason,confirm:z.literal('ARCHIVE')}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const changed=await transaction(async client=>{const found=await client.query('SELECT slug FROM communities WHERE id=$1 FOR UPDATE',[id.data]);if(!found.rowCount||found.rows[0].slug==='campus')return false;
+      await client.query('UPDATE communities SET archived_at=CASE WHEN $2 THEN now() ELSE NULL END WHERE id=$1',[id.data,body.data.archived]);await audit(client,actor(request),body.data.archived?'community_archive':'community_restore','community',id.data,body.data.reason);return true;});return changed?{ok:true}:fail(reply,404,'COMMUNITY_NOT_FOUND_OR_PROTECTED');
+  });
+  app.post('/communities/:id/moderator',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({userId:uuid,role:z.enum(['member','moderator','admin']),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const changed=await transaction(async client=>{const found=await client.query('SELECT id FROM community_memberships WHERE community_id=$1 AND user_id=$2 FOR UPDATE',[id.data,body.data.userId]);if(!found.rowCount)return false;
+      await client.query('UPDATE community_memberships SET role=$3 WHERE community_id=$1 AND user_id=$2',[id.data,body.data.userId,body.data.role]);await audit(client,actor(request),'community_role','community',id.data,body.data.reason,{userId:body.data.userId,role:body.data.role});return true;});return changed?{ok:true}:fail(reply,404,'MEMBERSHIP_NOT_FOUND');
+  });
+  app.post('/communities/:id/eligibility',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({userId:uuid,decision:z.enum(['allow','deny']),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const changed=await transaction(async client=>{const found=await client.query("SELECT id FROM communities WHERE id=$1 AND type IN ('branch','year','division') AND visibility='private'",[id.data]);if(!found.rowCount)return false;
+      await client.query(`INSERT INTO academic_eligibility_overrides(community_id,user_id,decision,reason,updated_by) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(community_id,user_id) DO UPDATE SET decision=excluded.decision,reason=excluded.reason,updated_by=excluded.updated_by,updated_at=now()`,[id.data,body.data.userId,body.data.decision,body.data.reason,actor(request)]);
+      await audit(client,actor(request),'academic_eligibility','community',id.data,body.data.reason,{userId:body.data.userId,decision:body.data.decision});return true;});
+    if(!changed)return fail(reply,404,'ACADEMIC_COMMUNITY_NOT_FOUND');await invalidateAcademicMemberships(body.data.userId);const student=await pool.query('SELECT branch,admission_year FROM users WHERE id=$1',[body.data.userId]);if(student.rowCount)await autoJoinDefaults(body.data.userId,student.rows[0].branch,student.rows[0].admission_year);return {ok:true};
+  });
+  app.post('/communities/:id/pin',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({postId:uuid,pinned:z.boolean(),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const changed=await transaction(async client=>{const found=await client.query('UPDATE posts SET pinned_at=CASE WHEN $3 THEN now() ELSE NULL END WHERE id=$1 AND community_id=$2 AND deleted_at IS NULL RETURNING id',[body.data.postId,id.data,body.data.pinned]);if(!found.rowCount)return false;
+      await audit(client,actor(request),body.data.pinned?'pin_post':'unpin_post','post',body.data.postId,body.data.reason);return true;});return changed?{ok:true}:fail(reply,404,'POST_NOT_FOUND');
+  });
+  app.get('/tournaments',async()=>{const found=await pool.query('SELECT t.id,t.title,t.game_id AS "gameId",t.starts_at AS "startsAt",t.status,t.rules,count(e.user_id)::int AS entries FROM tournaments t LEFT JOIN tournament_entries e ON e.tournament_id=t.id GROUP BY t.id ORDER BY t.starts_at DESC LIMIT 100');return {items:found.rows};});
+  app.post('/tournaments',async(request,reply)=>{
+    const body=z.object({title:z.string().trim().min(3).max(120),gameId:z.enum(['slither','paperio','chess','tankwars']),startsAt:z.string().datetime(),rules:z.object({maxEntrants:z.number().int().min(2).max(128),format:z.enum(['single_elimination','round_robin']),notes:z.string().max(2000).default('')}),reason}).strict().safeParse(request.body);if(!body.success||new Date(body.data.startsAt).getTime()<=Date.now())return fail(reply,400,'INVALID_INPUT');
+    const created=await transaction(async client=>{const found=await client.query('INSERT INTO tournaments(title,game_id,starts_at,rules,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id',[body.data.title,body.data.gameId,body.data.startsAt,JSON.stringify(body.data.rules),actor(request)]);
+      await audit(client,actor(request),'tournament_create','tournament',found.rows[0].id,body.data.reason);return found.rows[0];});return reply.code(201).send(created);
+  });
+  app.patch('/tournaments/:id',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({status:z.enum(['scheduled','open','cancelled']),startsAt:z.string().datetime().optional(),reason,confirm:z.literal('UPDATE')}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const changed=await transaction(async client=>{const found=await client.query("UPDATE tournaments SET status=$2,starts_at=coalesce($3,starts_at) WHERE id=$1 AND status IN ('scheduled','open') RETURNING id",[id.data,body.data.status,body.data.startsAt??null]);if(!found.rowCount)return false;
+      await audit(client,actor(request),'tournament_update','tournament',id.data,body.data.reason,{status:body.data.status});return true;});return changed?{ok:true}:fail(reply,409,'TOURNAMENT_NOT_EDITABLE');
+  });
+};
