@@ -129,7 +129,7 @@ io.on("connection",socket=>{const {userId,handoff}=socket.data.admission as Admi
   room.join(userId,socket.id);void publishPresence().catch(()=>{});
   socket.join(`user:${userId}`);
   void redis.exists(`account:deleted:${userId}`).then(deleted=>{if(deleted)socket.disconnect(true);}).catch(()=>socket.disconnect(true));
-  socket.on("game:input",(value:unknown)=>room?.input(userId,value));
+  socket.on("game:input",(value:unknown)=>room?.input(userId,value,socket.id));
   socket.on("disconnect",()=>{room?.leave(userId,socket.id);void publishPresence().catch(()=>{});});
 });
 const heartbeatScript=`local raw=redis.call('GET',KEYS[1]); if raw and cjson.decode(raw).bootId~=ARGV[1] then return 0 end; redis.call('SET',KEYS[1],ARGV[2],'EX',15); return 1`;

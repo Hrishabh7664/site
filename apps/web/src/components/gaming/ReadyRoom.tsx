@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef } from 'react';
 import { Check, Copy, Crown, Gamepad2, LogOut, Radio, X } from 'lucide-react';
 import type { Game, Room } from '../../services/types';
 import FlairBadge from '../profile/FlairBadge';
+import { chessTimeLabel } from './chessTime';
 import './readyRoom.css';
 
 type Player = Omit<Room['players'][number], 'ready'> & { ready?: boolean };
@@ -66,7 +67,7 @@ export default function ReadyRoom({ userId, room, game, onLeave, onReady, onStar
         </button>
         <div className="room-config">
           <span><small>Map</small>{room.map}</span>
-          <span><small>Mode</small>{room.mode.toUpperCase()}</span>
+          <span><small>{room.gameId === 'chess' ? 'Time control' : 'Mode'}</small>{room.gameId === 'chess' ? chessTimeLabel(room.mode) : room.mode.toUpperCase()}</span>
           <span><small>Players</small>{room.players.length} / {room.maxPlayers}</span>
         </div>
       </div>

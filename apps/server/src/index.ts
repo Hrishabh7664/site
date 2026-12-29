@@ -57,6 +57,14 @@ const createSchema=z.object({gameId:z.string(),map:z.string().min(1).max(40),mod
 app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.ping();r=true;}catch{} try{await pool.query("SELECT 1");d=true;}catch{} return reply.code(r&&d?200:503).send({ok:r&&d,redis:r,db:d});});
 app.get("/api/games",async()=>availableGames());
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
+app.get('/api/chess/current',auth,async(req:AuthRequest)=>{
+  const code=await redis.get(`userRoom:${req.player.id}`);
+  const room=code?await getRoom(code):null;
+  if(room?.gameId!=='chess'||!room.sessionId)return {handoff:null};
+  const raw=await redis.get(`game:handoff:${room.sessionId}`);
+  const handoff=raw?JSON.parse(raw):null;
+  return {handoff:handoff?.players.some((player:PlayerSummary)=>player.id===req.player.id)?handoff:null};
+});
 app.get('/api/presence',auth,async()=>presenceSnapshot());
 function validGameSecret(value:unknown){const expected=process.env.GAME_INTERNAL_SECRET??"";if(typeof value!=="string"||expected.length<32)return false;const supplied=Buffer.from(value),secret=Buffer.from(expected);return supplied.length===secret.length&&timingSafeEqual(supplied,secret);}
 app.post("/api/internal/game/admit",async(req,reply)=>{
@@ -82,13 +90,48 @@ app.post("/api/internal/game/result",async(req,reply)=>{if(!validGameSecret(req.
 });
 app.get("/api/matches",auth,async(req:AuthRequest,reply)=>{const parsed=z.object({cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(50).default(20)}).safeParse(req.query);if(!parsed.success)return reply.code(400).send({error:{code:"INVALID_QUERY"}});
   let time:string|null=null,id:string|null=null;if(parsed.data.cursor){try{const [partTime,partId]=Buffer.from(parsed.data.cursor,"base64url").toString().split("|");if(!partTime||!partId||!Number.isFinite(Date.parse(partTime))||!z.string().uuid().safeParse(partId).success)throw new Error();time=partTime;id=partId;}catch{return reply.code(400).send({error:{code:"INVALID_CURSOR"}});}}
-  const found=await pool.query(`SELECT m.id,m.game_id AS "gameId",m.map,m.mode,m.status,m.started_at AS "startedAt",m.ended_at AS "endedAt",p.score::float8 AS score,p.rank,p.winner FROM game_match_participants p JOIN game_matches m ON m.id=p.match_id WHERE p.user_id=$1 AND ($2::timestamptz IS NULL OR (m.started_at,m.id)<($2::timestamptz,$3::uuid)) ORDER BY m.started_at DESC,m.id DESC LIMIT $4`,[req.player.id,time,id,parsed.data.limit+1]);
+  const found=await pool.query(`SELECT m.id,m.game_id AS "gameId",m.map,m.mode,m.clock_seconds AS "clockSeconds",m.status,m.started_at AS "startedAt",m.ended_at AS "endedAt",p.score::float8 AS score,p.rank,p.winner FROM game_match_participants p JOIN game_matches m ON m.id=p.match_id WHERE p.user_id=$1 AND ($2::timestamptz IS NULL OR (m.started_at,m.id)<($2::timestamptz,$3::uuid)) ORDER BY m.started_at DESC,m.id DESC LIMIT $4`,[req.player.id,time,id,parsed.data.limit+1]);
   const rows=found.rows.slice(0,parsed.data.limit);const last=rows.at(-1);return {matches:rows,nextCursor:found.rows.length>parsed.data.limit&&last?Buffer.from(`${(last.startedAt as Date).toISOString()}|${last.id}`).toString("base64url"):null};
 });
 app.post('/api/matches/:id/report',auth,async(req:AuthRequest,reply)=>{const matchId=z.string().uuid().safeParse((req.params as {id:string}).id),body=z.object({reportedId:z.string().uuid(),reason:z.string().trim().min(3).max(500)}).strict().safeParse(req.body);
   if(!matchId.success||!body.success||body.data.reportedId===req.player.id)return reply.code(400).send({error:{code:'INVALID_REPORT'}});
   const participants=await pool.query('SELECT user_id FROM game_match_participants WHERE match_id=$1 AND user_id IN ($2,$3)',[matchId.data,req.player.id,body.data.reportedId]);if(participants.rowCount!==2)return reply.code(403).send({error:{code:'MATCH_PARTICIPANT_REQUIRED'}});
   await pool.query('INSERT INTO game_reports(match_id,reporter_id,reported_id,reason) VALUES($1,$2,$3,$4) ON CONFLICT(match_id,reporter_id,reported_id) DO UPDATE SET reason=excluded.reason,created_at=now()',[matchId.data,req.player.id,body.data.reportedId,body.data.reason]);return reply.code(202).send({ok:true});
+});
+app.post('/api/chess/:id/rematch',auth,async(req:AuthRequest,reply)=>{
+  const match=z.string().uuid().safeParse((req.params as {id:string}).id);
+  if(!match.success)return reply.code(400).send({error:{code:'INVALID_MATCH'}});
+  const result=await pool.query(`SELECT m.mode,u.id,u.username,u.visible_name AS "displayName",u.avatar_url AS "avatarUrl",u.flair
+    FROM game_matches m JOIN game_match_participants p ON p.match_id=m.id JOIN users u ON u.id=p.user_id
+    WHERE m.id=$1 AND m.game_id='chess' AND m.status='completed' AND u.banned_at IS NULL
+      AND (u.suspended_until IS NULL OR u.suspended_until<=now())
+      AND (u.email_verified_at IS NOT NULL OR u.access_approved_at IS NOT NULL)
+      AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=u.id) OR (b.blocked_id=$2 AND b.blocker_id=u.id))`,[match.data,req.player.id]);
+  if(result.rowCount!==2||!result.rows.some(player=>player.id===req.player.id))return reply.code(403).send({error:{code:'REMATCH_UNAVAILABLE'}});
+  const key=`chess:rematch:${match.data}`,cached=await redis.get(`${key}:handoff`);
+  if(cached)return {handoff:JSON.parse(cached)};
+  const count=await redis.eval("redis.call('SADD',KEYS[1],ARGV[1]); redis.call('EXPIRE',KEYS[1],90); return redis.call('SCARD',KEYS[1])",1,key,req.player.id);
+  if(count!==2||!await redis.set(`${key}:starting`,'1','EX',90,'NX'))return {handoff:null};
+  // The game server clears the previous assignments before delivering its completed result.
+  if((await redis.mget(...result.rows.map(player=>`userRoom:${player.id}`))).some(Boolean)){
+    await redis.del(key,`${key}:starting`);
+    return reply.code(409).send({error:{code:'PLAYER_ALREADY_IN_A_ROOM'}});
+  }
+  const guest=result.rows.find(player=>player.id!==req.player.id)!;
+  let code:string|undefined;
+  try{
+    const room=await createRoom(req.player,{gameId:'chess',map:'Classic',mode:guest.mode==='rapid'?'rapid':'blitz',visibility:'private',maxPlayers:2},true);
+    code=room.code;
+    await joinRoom(code,guest,true);
+    await setReady(code,guest.id);
+    const handoff=await startRoom(code,req.player.id);
+    await redis.set(`${key}:handoff`,JSON.stringify(handoff),'EX',90);
+    return {handoff};
+  }catch(error){
+    if(code){await leaveRoom(code,guest.id);await leaveRoom(code,req.player.id);}
+    await redis.del(key,`${key}:starting`);
+    return failure(error,reply);
+  }
 });
 app.get('/api/tournaments',auth,async()=>{const found=await pool.query("SELECT id,title,game_id AS \"gameId\",starts_at AS \"startsAt\",status,rules FROM tournaments WHERE status IN ('scheduled','open') ORDER BY starts_at LIMIT 100");return {items:found.rows};});
 app.post('/api/tournaments/:id/join',auth,async(req:AuthRequest,reply)=>{const id=z.string().uuid().safeParse((req.params as {id:string}).id);if(!id.success)return reply.code(400).send({error:{code:'INVALID_TOURNAMENT'}});
@@ -104,7 +147,7 @@ app.post("/api/rooms/:code/join",auth,async(req:AuthRequest,reply)=>{try{const r
 app.post("/api/rooms/:code/leave",auth,async(req:AuthRequest,reply)=>{try{return await leaveRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/ready",auth,async(req:AuthRequest,reply)=>{try{return await setReady((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/start",auth,async(req:AuthRequest,reply)=>{try{return await startRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
-app.post("/api/matchmaking/quick",auth,async(req:AuthRequest,reply)=>{const p=z.object({gameId:z.string()}).safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const out=await quickMatch(req.player,p.data.gameId);if(out.joined.players.length===1)io.emit("room:created",{room:out.room});return out;}catch(e){return failure(e,reply);}});
+app.post("/api/matchmaking/quick",auth,async(req:AuthRequest,reply)=>{const p=z.object({gameId:z.string(),mode:z.enum(["blitz","rapid"]).optional()}).safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const out=await quickMatch(req.player,p.data.gameId,p.data.mode);if(out.joined.players.length===1)io.emit("room:created",{room:out.room});return out;}catch(e){return failure(e,reply);}});
 app.post("/api/session/result",auth,async(_req,reply)=>reply.code(403).send({error:{code:"SERVER_ONLY",message:"Match results are recorded by the game server."}}));
 app.setErrorHandler((error,_req,reply)=>{app.log.error(error);const issue=error as {statusCode?:number;message?:string};const status=issue.statusCode&&issue.statusCode>=400&&issue.statusCode<500?issue.statusCode:500;reply.code(status).send({error:{code:status===500?"INTERNAL_ERROR":"INVALID_REQUEST",message:status===500?"Something went wrong.":issue.message}});});
 

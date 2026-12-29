@@ -32,6 +32,7 @@ export class RoomRuntime {
   leave(userId:string,socketId:string){
     const sockets=this.connected.get(userId);
     if(!sockets?.delete(socketId))return;
+    if(this.handoff.gameId==='chess')this.lastSeq.delete(socketId);
     if(sockets.size===0){this.connected.delete(userId);this.simulation.removePlayer(userId);}
     this.watchEmpty();
   }
@@ -47,13 +48,14 @@ export class RoomRuntime {
     this.stop();
     void this.end(this,status).catch(()=>console.error('Game room finalization failed'));
   }
-  input(userId:string,raw:unknown){if(this.ending||!this.connected.has(userId)||!raw||typeof raw!=="object"){this.metrics.inputRejected++;return false;}const value=raw as Input;
-    if(!Number.isSafeInteger(value.seq)||value.seq<0||value.seq<=(this.lastSeq.get(userId)??-1)){this.metrics.inputRejected++;return false;}
+  input(userId:string,raw:unknown,socketId?:string){if(this.ending||!this.connected.has(userId)||!raw||typeof raw!=="object"){this.metrics.inputRejected++;return false;}const value=raw as Input;
+    const sequenceKey=this.handoff.gameId==='chess'&&socketId?socketId:userId;
+    if(!Number.isSafeInteger(value.seq)||value.seq<0||value.seq<=(this.lastSeq.get(sequenceKey)??-1)){this.metrics.inputRejected++;return false;}
     if(value.angle!==undefined&&(!Number.isFinite(value.angle)||Math.abs(value.angle)>Math.PI*2)){this.metrics.inputRejected++;return false;}
     for(const n of [value.moveX,value.moveY])if(n!==undefined&&(!Number.isFinite(n)||Math.abs(n)>1)){this.metrics.inputRejected++;return false;}
     const now=Date.now(),window=this.inputWindow.get(userId);const next=!window||now-window.since>=1000?{since:now,count:1}:{since:window.since,count:window.count+1};this.inputWindow.set(userId,next);
     if(next.count>45){this.metrics.inputRejected++;return false;}
-    this.lastSeq.set(userId,value.seq);this.simulation.input(userId,value);
+    this.lastSeq.set(sequenceKey,value.seq);this.simulation.input(userId,value);
     if(this.simulation.snapshotRate===0){this.broadcastSnapshots();if(this.simulation.finished())this.finish('completed');}
     return true;
   }
@@ -63,7 +65,10 @@ export class RoomRuntime {
       const begin=performance.now();try{this.simulation.tick(tickMs/1000);}catch{this.finish('abandoned');return;}
       const duration=performance.now()-begin;this.metrics.ticks++;this.metrics.maxTickMs=Math.max(this.metrics.maxTickMs,duration);this.metrics.sumTickMs+=duration;this.tickSamples.push(duration);if(this.tickSamples.length>300)this.tickSamples.shift();
       if(this.simulation.snapshotRate===0)this.broadcastSnapshots();
-      if(this.simulation.finished()||Date.now()-Date.parse(this.startedAt)>=this.handoff.config.durationSeconds*1000){this.finish('completed');return;}
+      if(this.simulation.finished()){this.finish('completed');return;}
+      if(Date.now()-Date.parse(this.startedAt)>=this.handoff.config.durationSeconds*1000){
+        this.finish(this.handoff.gameId==='chess'?'abandoned':'completed');return;
+      }
       next+=tickMs;this.tickTimer=setTimeout(tick,Math.max(0,next-performance.now()));};
     if(this.simulation.tickRate>0)this.tickTimer=setTimeout(tick,tickMs);
     const interval=1000/this.simulation.snapshotRate;

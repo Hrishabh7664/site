@@ -18,7 +18,7 @@ export async function recordAbandonedMatch(input:{sessionId:string;gameId:string
 }
 
 export async function recordMatchStart(handoff:Handoff,existingClient?:PoolClient){const client=existingClient??await pool.connect();try{if(!existingClient)await client.query("BEGIN");
-  await client.query("INSERT INTO game_matches(id,game_id,room_code,server_id,map,mode,status) VALUES($1,$2,$3,$4,$5,$6,'started')",[handoff.sessionId,handoff.gameId,handoff.roomCode,handoff.connection.serverId,handoff.config.map,handoff.config.mode]);
+  await client.query("INSERT INTO game_matches(id,game_id,room_code,server_id,map,mode,clock_seconds,status) VALUES($1,$2,$3,$4,$5,$6,$7,'started')",[handoff.sessionId,handoff.gameId,handoff.roomCode,handoff.connection.serverId,handoff.config.map,handoff.config.mode,handoff.config.clockSeconds??null]);
   for(const player of handoff.players)await client.query("INSERT INTO game_match_participants(match_id,user_id) VALUES($1,$2)",[handoff.sessionId,player.id]);
   if(!existingClient)await client.query("COMMIT");}catch(error){if(!existingClient)await client.query("ROLLBACK");throw error;}finally{if(!existingClient)client.release();}}
 
