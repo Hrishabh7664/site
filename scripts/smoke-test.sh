@@ -2,18 +2,24 @@
 set -euo pipefail
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 
-echo "Checking health..."
-curl -fsS "$BASE_URL/api/health" | grep -q '"ok":true'
-curl -fsS "$BASE_URL/api/games" | grep -q '"id":"slither"'
+curl -fsS "$BASE_URL/api/health" | node -e '
+  const health = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (!health.ok || !health.db || !health.redis) process.exit(1);
+'
+curl -fsS "$BASE_URL/api/games" | node -e '
+  const registry = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const active = new Set(registry.filter(game => game.status === "active").map(game => game.id));
+  if (["slither", "paperio", "chess", "tankwars"].some(game => !active.has(game))) process.exit(1);
+'
+for route in / /gaming /admin/login /games/slither/; do
+  curl -fsS "$BASE_URL$route" >/dev/null
+done
+for route in /api/admin/users /api/matches '/api/rooms?gameId=chess'; do
+  status="$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL$route")"
+  if [[ "$status" != 401 ]]; then
+    echo "Expected HTTP 401 for $route, received $status" >&2
+    exit 1
+  fi
+done
 
-suffix="$(date +%s)"
-login="$(curl -fsS -X POST "$BASE_URL/api/auth/dev-login" -H 'Content-Type: application/json' -d "{\"username\":\"smoke${suffix}\",\"displayName\":\"Smoke Test\"}")"
-token="$(printf '%s' "$login" | sed -E 's/.*"token":"([^"]+)".*/\1/')"
-auth="Authorization: Bearer $token"
-room="$(curl -fsS -X POST "$BASE_URL/api/rooms" -H "$auth" -H 'Content-Type: application/json' -d '{"gameId":"slither","map":"Arena 1","mode":"ffa","visibility":"public","maxPlayers":2}')"
-code="$(printf '%s' "$room" | sed -E 's/.*"code":"([A-Z0-9]{6})".*/\1/')"
-curl -fsS "$BASE_URL/api/rooms/code/$code" -H "$auth" | grep -q '"status":"waiting"'
-curl -fsS -X POST "$BASE_URL/api/rooms/$code/start" -H "$auth" -H 'Content-Type: application/json' -d '{}' | grep -q '"connection"'
-curl -fsS -X POST "$BASE_URL/api/rooms/$code/leave" -H "$auth" -H 'Content-Type: application/json' -d '{}' >/dev/null
-
-echo "Smoke test passed."
+echo "Guild read-only smoke test passed."

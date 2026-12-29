@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('members share projects and club administrators publish announcements',async({page,request,browser})=>{
+test('members share projects and club administrators publish announcements',async({page,request,browser,baseURL})=>{
   const mobile=test.info().project.name.includes('mobile');
   const studentEmail=mobile?process.env.TEST_TECH_EMAIL_MOBILE:process.env.TEST_TECH_EMAIL_A;
   const adminEmail=process.env.TEST_TECH_ADMIN_EMAIL,password=process.env.TEST_TECH_PASSWORD;
@@ -16,7 +16,7 @@ test('members share projects and club administrators publish announcements',asyn
   const project=page.locator('.tech-item').filter({hasText:body});await expect(project).toBeVisible();await expect(project.getByRole('link',{name:'View GitHub repository'})).toBeVisible();
   await project.getByRole('button',{name:/comments/}).click();await project.getByLabel('Tech Hub comment').fill('Building together');await project.getByRole('button',{name:'Comment',exact:true}).click();await expect(project).toContainText('Building together');
   const adminLogin=await request.post('/api/auth/login',{data:{email:adminEmail,password}});expect(adminLogin.status()).toBe(200);const admin=await adminLogin.json();
-  const context=await browser.newContext({viewport:page.viewportSize()??{width:1280,height:800}});const adminPage=await context.newPage();
+  const context=await browser.newContext({baseURL,viewport:page.viewportSize()??{width:1280,height:800}});const adminPage=await context.newPage();
   try{await adminPage.addInitScript(value=>localStorage.setItem('campus_session_token',value),admin.token);await adminPage.goto('/tech-club');
     await expect(adminPage.getByRole('heading',{name:'Club administration'})).toBeVisible();
     const announcement=`Club announcement ${Date.now()}`;await adminPage.getByLabel('Tech Hub post').fill(announcement);await adminPage.getByLabel('Tech Hub format',{exact:true}).selectOption('announcement');await adminPage.getByRole('button',{name:'Publish'}).click();

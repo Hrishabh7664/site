@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 const domain = process.env.TEST_COLLEGE_DOMAIN;
-if (!domain) throw new Error('TEST_COLLEGE_DOMAIN is required');
+if (!domain || !process.env.TEST_MAILPIT_BASE) throw new Error('TEST_COLLEGE_DOMAIN is required');
 
 test('signup, verify, profile edit, communities, and login', async ({ page, request }) => {
   const email = `test.browser${Date.now()}_it_2025@${domain}`;
@@ -15,7 +15,7 @@ test('signup, verify, profile edit, communities, and login', async ({ page, requ
   await expect(page.getByLabel('Visible name')).toHaveCount(0);
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByLabel('Six-digit code')).toBeVisible();
-  const message = await request.get(`http://localhost:8025/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);
+  const message = await request.get(`${process.env.TEST_MAILPIT_BASE}/view/latest.txt?query=${encodeURIComponent(`to:${email}`)}`);
   expect(message.ok()).toBeTruthy();
   const code = /\b\d{6}\b/.exec(await message.text())?.[0];
   expect(code).toBeTruthy();

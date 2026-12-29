@@ -1,0 +1,103 @@
+services:
+  gateway:
+    ports: !override
+      - "127.0.0.1::80"
+    restart: "no"
+  web:
+    build:
+      args:
+        VITE_PUBLIC_URL: ""
+    restart: "no"
+  server:
+    environment:
+      DATABASE_URL: postgres://arcade:arcade@postgres:5432/campus_arcade
+      REDIS_URL: redis://redis:6379
+      PUBLIC_URL: http://gateway
+      COLLEGE_EMAIL_DOMAINS: tsdcem.ac.in
+      JWT_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
+      AUTH_CHALLENGE_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
+      GAME_INTERNAL_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
+      GAME_PUBLIC_SERVER_IDS: local-1,local-2
+      EMAIL_PROVIDER: mailpit
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_SECURE: "false"
+      SMTP_USER: ""
+      SMTP_PASS: ""
+      SMTP_PASSWORD: ""
+      SMTP_FROM: ""
+      MAIL_FROM: Guild Tests <no-reply@local.test>
+      MEDIA_STORAGE_PROVIDER: local
+      GCS_BUCKET: ""
+    volumes: !reset []
+    tmpfs:
+      - /app/uploads
+    restart: "no"
+  game-server:
+    environment:
+      REDIS_URL: redis://redis:6379
+      GAME_ROOM_CAPACITY: 3
+      GAME_INTERNAL_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
+    restart: "no"
+  game-server-2:
+    environment:
+      REDIS_URL: redis://redis:6379
+      GAME_ROOM_CAPACITY: 3
+      GAME_INTERNAL_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
+    restart: "no"
+  migrate:
+    environment:
+      DATABASE_URL: postgres://arcade:arcade@postgres:5432/campus_arcade
+      REDIS_URL: redis://redis:6379
+  admin-bootstrap:
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgres://arcade:arcade@postgres:5432/campus_arcade
+      REDIS_URL: redis://redis:6379
+      COLLEGE_EMAIL_DOMAINS: tsdcem.ac.in
+      JWT_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
+      AUTH_CHALLENGE_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
+      EMAIL_PROVIDER: mailpit
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_SECURE: "false"
+      SMTP_USER: ""
+      SMTP_PASS: ""
+      SMTP_FROM: ""
+      MAIL_FROM: Guild Tests <no-reply@local.test>
+      ADMIN_BOOTSTRAP_PASSWORD: ${GUILD_TEST_ADMIN_PASSWORD:?Run scripts/run-compose-tests.mjs}
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: arcade
+    volumes: !reset []
+    tmpfs:
+      - /var/lib/postgresql/data
+    restart: "no"
+  redis:
+    tmpfs:
+      - /data
+    restart: "no"
+  mailpit:
+    ports: !override
+      - "127.0.0.1::8025"
+    restart: "no"
+  test-api:
+    profiles: [tests]
+    build:
+      context: ./apps/server
+      target: build
+    volumes:
+      - ./apps/server/tests:/app/tests:ro
+    environment:
+      GUILD_ISOLATED_TEST_STACK: "1"
+      NODE_ENV: development
+      DATABASE_URL: postgres://arcade:arcade@postgres:5432/campus_arcade
+      REDIS_URL: redis://redis:6379
+      EMAIL_PROVIDER: mailpit
+      COLLEGE_EMAIL_DOMAINS: tsdcem.ac.in
+      JWT_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
+      TEST_API_BASE: http://gateway
+      TEST_MAILPIT_BASE: http://mailpit:8025
+      TEST_COLLEGE_DOMAIN: tsdcem.ac.in
+      TEST_GUILD_MASTER_PASSWORD: ${GUILD_TEST_ADMIN_PASSWORD:?Run scripts/run-compose-tests.mjs}
+      TEST_EMPTY_ROOMS: "1"

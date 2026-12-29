@@ -47,12 +47,24 @@ try {
     env[`TEST_${flag}`] = '1';
   }
   const files = process.argv.slice(2);
-  process.exitCode = await new Promise((resolve,reject) => {
-    const child = spawn(process.execPath,['--test','--test-concurrency=1','--test-timeout=60000',
-      ...(files.length ? files : ['tests/*.integration.test.mjs'])],{env,stdio:'inherit'});
-    child.once('error',reject);
-    child.once('exit',status=>resolve(status??1));
-  });
+  if (files.length === 1 && files[0] === '--browser-fixtures') {
+    console.log(JSON.stringify({
+      TEST_PROFILE_EMAIL: env.TEST_PROFILE_EMAIL, TEST_PROFILE_PASSWORD: password,
+      TEST_SECOND_EMAIL: env.TEST_SECOND_EMAIL, TEST_SECOND_PASSWORD: password,
+      TEST_PROFILE_DEFAULT_EMAIL: env.TEST_PROFILE_EMAIL, TEST_PROFILE_DEFAULT_PASSWORD: password,
+      TEST_DISCOVERY_EMAIL_A: env.TEST_DISCOVERY_EMAIL_A, TEST_DISCOVERY_EMAIL_A_MOBILE: env.TEST_DISCOVERY_EMAIL_A,
+      TEST_DISCOVERY_EMAIL_B: env.TEST_DISCOVERY_EMAIL_B, TEST_DISCOVERY_EMAIL_B_MOBILE: env.TEST_DISCOVERY_EMAIL_B,
+      TEST_DISCOVERY_PASSWORD: password, TEST_TECH_EMAIL_A: env.TEST_TECH_EMAIL_A, TEST_TECH_EMAIL_MOBILE: env.TEST_TECH_EMAIL_B,
+      TEST_TECH_ADMIN_EMAIL: env.TEST_TECH_ADMIN_EMAIL, TEST_TECH_PASSWORD: password,
+    }));
+  } else {
+    process.exitCode = await new Promise((resolve,reject) => {
+      const child = spawn(process.execPath,['--test','--test-concurrency=1','--test-timeout=60000',
+        ...(files.length ? files : ['tests/*.integration.test.mjs'])],{env,stdio:'inherit'});
+      child.once('error',reject);
+      child.once('exit',status=>resolve(status??1));
+    });
+  }
 } finally {
   redis.disconnect();
   await pool.end();

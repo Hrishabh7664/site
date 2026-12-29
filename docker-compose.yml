@@ -1,3 +1,5 @@
+name: site
+
 services:
   gateway:
     image: nginx:alpine

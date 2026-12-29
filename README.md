@@ -312,7 +312,7 @@ The local stack runs one social backend and two dedicated game server processes.
 2. Start the stack:
 
    ```sh
-   docker compose up --build
+   docker compose up -d --build --wait
    ```
 
 3. Open [http://localhost:8080](http://localhost:8080) and sign in with a verified student account.
@@ -321,35 +321,17 @@ Docker Compose starts the gateway, static frontend, Fastify/Socket.IO server, tw
 
 ### Isolated integration tests
 
-Use a separate Compose project with its own PostgreSQL and Redis volumes.
-Use a test env file with `COLLEGE_EMAIL_DOMAINS=tsdcem.ac.in` and
-`EMAIL_PROVIDER=mailpit`, and override the gateway and Mailpit host ports
-when the regular stack is running. Keep the test database and Redis on the
-test project's network. The suite creates fixture accounts and exercises
-real OTPs, so use a fresh test project to start with fresh rate limit state.
+The normal local application uses the `site` Compose project. Use the test runner for temporary stacks:
 
-With that project running, build the server's development dependency image
-and run the suite on its network:
-
-```powershell
-docker build --target build -t guild-integration-tests ./apps/server
-$suiteTests = (Resolve-Path apps/server/tests).Path
-docker run --rm --network guild-integration_default -e GUILD_ISOLATED_TEST_STACK=1 -e NODE_ENV=development -e EMAIL_PROVIDER=mailpit -e COLLEGE_EMAIL_DOMAINS=tsdcem.ac.in -e TEST_COLLEGE_DOMAIN=tsdcem.ac.in -e DATABASE_URL=postgres://arcade:arcade@postgres:5432/campus_arcade -v "${suiteTests}:/app/tests:ro" guild-integration-tests node tests/isolatedSuite.mjs
+```sh
+node scripts/run-compose-tests.mjs api
+node scripts/run-compose-tests.mjs api tests/emptyRooms.integration.test.mjs
+node scripts/run-compose-tests.mjs game
+node scripts/run-compose-tests.mjs arcade
+node scripts/run-compose-tests.mjs browser --project=desktop
 ```
 
-Run `arcadeLive.integration.test.mjs` separately with
-`TEST_ARCADE_LIVE=1`, `TEST_API_BASE` set to the isolated gateway URL,
-`TEST_MAILPIT_BASE` set to its Mailpit URL, and
-`TEST_COLLEGE_DOMAIN=tsdcem.ac.in`. This can take about five minutes for
-the Tanks match to finish.
-
-Set `TEST_EMPTY_ROOMS=1` to run `emptyRooms.integration.test.mjs` from
-the development dependency image on the isolated network. The test checks
-room ownership and participant results in Redis and PostgreSQL. Waiting
-rooms and hosted matches expire after three seconds with no connected
-players. Starting a match without opening a game connection also expires
-it. The grace period starts when the server observes the disconnect.
-Match history labels an empty match **Abandoned** and awards no score or rank.
+Browser tests require `npm ci --prefix apps/web` and Microsoft Edge, as configured in Playwright. The runner creates a fresh Compose project, assigns free loopback ports, and uses Mailpit and temporary storage for fixtures. API and browser runs bootstrap a test Guild Master. The runner removes its containers and network on success, failure, or normal interruption. A forced kill or unavailable Docker daemon can leave that run behind. In that case, stop the exact `guild-test-*` project shown by `docker compose ls --all`. Existing Compose data is preserved.
 
 ## Cross-machine testing
 
@@ -364,7 +346,7 @@ Set `PUBLIC_URL` in `.env` to the host machine's reachable address, such as `htt
 5. Use Quick Match for Guild's Campus Tanks from both profiles; the second player should join the first open room.
 6. For cross-machine testing, follow the `PUBLIC_URL` instructions above. Check the browser network panel while idle; there should be no periodic REST requests.
 
-A curl smoke script is included at `scripts/smoke-test.sh` for health, registry, dev login, room creation, single-player dev handoff, and cleanup.
+Run `bash scripts/smoke-test.sh` to check the live gateway, game registry, and authentication requirements without writing test data.
 
 ## Configuration
 

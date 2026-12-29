@@ -5,10 +5,10 @@ test('anonymous confession can be published, discussed, voted and shown on the f
   const email=mobile?process.env.TEST_SECOND_EMAIL:process.env.TEST_PROFILE_EMAIL;
   const password=mobile?process.env.TEST_SECOND_PASSWORD:process.env.TEST_PROFILE_PASSWORD;
   if(!email||!password)throw Error('Confession browser test account missing');
-  const response=await request.post('http://localhost:8080/api/auth/login',{data:{email,password}});expect(response.status()).toBe(200);
+  const response=await request.post('/api/auth/login',{data:{email,password}});expect(response.status()).toBe(200);
   const {token}=await response.json();
   await page.addInitScript(value=>localStorage.setItem('campus_session_token',value),token);
-  await page.goto('http://localhost:8080/confessions');
+  await page.goto('/confessions');
   const body=`Browser confession ${Date.now()}`;
   await page.getByLabel('Share a confession').fill(body);
   await page.getByRole('button',{name:'Share a confession'}).click();
@@ -19,6 +19,6 @@ test('anonymous confession can be published, discussed, voted and shown on the f
   await card.getByLabel('Anonymous thought').fill('An anonymous response');
   await card.getByRole('button',{name:'Comment'}).click();
   await expect(card).toContainText('An anonymous response');
-  await page.goto('http://localhost:8080/feed');
+  await page.goto('/feed');
   await expect(page.locator('.confession-feature').filter({hasText:body})).toBeVisible();
 });

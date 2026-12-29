@@ -1,6 +1,6 @@
 # Arcade networking contract
 
-Current implementation status: four game transports and simulations, transactional match results, two routed game instances and match history are implemented locally. See [measured load results](phase3-load-report.md) for short 40-player-room tests and their limits.
+Slither, Territory Trails, Campus Chess and Campus Tanks share the same game-server process and admission protocol. The `site` Compose project runs two instances of this server. Each active room has one owner. See [measured load results](phase3-load-report.md) for short 40-player-room tests and their limits.
 
 ## Ownership and admission
 
@@ -18,12 +18,12 @@ Slither ticks at 30 Hz independent of browser rendering. Food, movement, growth,
 
 Territory Trails ticks at 20 Hz with 10 Hz snapshots. The server uses typed arrays for cell ownership and trails. A flood fill handles one completed capture per tick to bound work. Snapshots send a full map at admission and only changed cells in 16 by 16 chunks thereafter. Movement, elimination, respawn, capture and score calculations stay on the server. The browser uses original canvas graphics and sends direction inputs only.
 
-Campus Chess validates moves and end conditions with [chess.js](https://github.com/jhlywa/chess.js), a headless TypeScript chess rules library. The server assigns colors from the admitted roster and validates turn order, promotion, clocks, resignation, draw offers and acceptance. Board snapshots follow moves and a one-second clock timer; there is no continuous simulation or snapshot loop. The browser displays the board and sends move requests. Each side has a five-minute blitz clock or ten-minute rapid clock.
+Campus Chess uses chess.js to enforce legal moves, assigns colors from the admitted roster, and handles promotion, draw offers, resignation, and clocks on the server. Blitz gives each player three minutes and Rapid gives each player ten. Only the active clock runs. Reconnecting preserves the clock, and results include the selected time control. [chess.js](https://github.com/jhlywa/chess.js)
 
-Campus Tanks ticks at 30 Hz and sends 20 Hz snapshots. The server caps movement speed, checks tank and projectile collisions against the selected original Dust or Bunker map, applies damage, respawns destroyed tanks and scores eliminations. Team mode blocks friendly fire. The browser interpolates between snapshots and sends movement, aim and fire inputs; the server never accepts client damage or score claims.
+Campus Tanks ticks at 30 Hz and sends 20 Hz snapshots. Two to four players compete over three rounds on Dust or Bunker. One fire input launches a shell and dashes in the server-controlled direction. The server checks collisions, tracks ammunition and obstacles, and awards a point to the last surviving tank in each round. The browser interpolates snapshots. Empty rooms suspend gameplay and are released after three seconds, with the match recorded as abandoned.
 
 ## Remaining gates
 
 `POST /api/internal/game/result` accepts only the shared internal secret and the match's assigned server ID. The main backend validates the game, roster, ranking and timestamps, then updates match and participant rows in one PostgreSQL transaction. Duplicate identical results are idempotent; conflicting results are rejected. Clients cannot submit results through `/api/session/result`. Failed internal submissions stay in Redis for retry. `GET /api/matches` returns only the requesting student's match history. Friend and group invitations reuse the authenticated messaging service's `game_invite` messages, with a join link that uses the room code.
 
-Desktop/mobile signed-out browser smoke tests, fixture-backed launch tests for all four clients, and service restart checks passed. Authenticated gameplay browser tests, sustained load and internet latency measurements remain open in [the Phase 3 status](phase3-arcade.md). Mini Militia style gameplay remains Coming Soon. The gateway routes the two named local instances; adding public routes for further instances requires gateway configuration. `/metrics` is for internal observation and is not routed through the public gateway.
+Desktop/mobile launch tests cover all four clients, and authenticated browser tests cover Chess and Tanks. Mini Militia style gameplay remains Coming Soon. The gateway routes the two named local instances and would need configuration for additional public instances. `/metrics` stays internal. [Phase 3 status](phase3-arcade.md)

@@ -5,10 +5,10 @@ test('verified students publish and discuss a College Corner post',async({page,r
   const email=mobile?process.env.TEST_SECOND_EMAIL:process.env.TEST_PROFILE_EMAIL;
   const password=mobile?process.env.TEST_SECOND_PASSWORD:process.env.TEST_PROFILE_PASSWORD;
   if(!email||!password)throw Error('College Corner browser fixtures missing');
-  const login=await request.post('http://localhost:8080/api/auth/login',{data:{email,password}});expect(login.status()).toBe(200);
+  const login=await request.post('/api/auth/login',{data:{email,password}});expect(login.status()).toBe(200);
   const session=await login.json();
   await page.addInitScript(value=>localStorage.setItem('campus_session_token',value),session.token);
-  await page.goto('http://localhost:8080/college-corner');
+  await page.goto('/college-corner');
   const body=`Campus event ${Date.now()}`;
   await page.getByLabel('Write a discussion').fill(body);
   await page.getByLabel('Discussion category').selectOption('event');

@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
 
 const password = process.env.TEST_GUILD_MASTER_PASSWORD;
-test.skip(!password, 'Requires the isolated Mailpit stack and its Guild Master password');
+const mailbox = process.env.TEST_MAILPIT_BASE;
+test.skip(!password || !mailbox, 'Requires the isolated Mailpit stack and its Guild Master password');
 test.use({trace:'off',screenshot:'off',video:'off'});
 
 test('Guild Master signs in and loads each dashboard section against PostgreSQL', async ({ page, request }) => {
-  const mailbox = process.env.TEST_MAILPIT_BASE ?? 'http://localhost:18025';
   const email = 'guild3935@gmail.com';
   const latest = async () => {
     const response = await request.get(`${mailbox}/view/latest.txt?query=to:${email}`);
