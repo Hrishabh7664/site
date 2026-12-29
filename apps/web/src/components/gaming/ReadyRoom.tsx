@@ -35,7 +35,7 @@ export default function ReadyRoom({ userId, room, game, onLeave, onReady, onStar
   const titleId = useId();
   const rosterId = useId();
   const isHost = room.hostId === userId;
-  const canStart = room.players.length >= (room.gameId === 'chess' ? 2 : 1) && room.players.every(player => player.ready);
+  const canStart = room.players.length >= (['chess', 'tankwars'].includes(room.gameId) ? 2 : 1) && room.players.every(player => player.ready);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;

@@ -6,7 +6,7 @@ const games = [
   { id: 'slither', name: 'SLITHER', marker: 'Guild Arcade Slither match' },
   { id: 'paperio', name: 'TERRITORY TRAILS', marker: 'TERRITORY TRAILS' },
   { id: 'chess', name: 'CAMPUS CHESS', marker: 'Chess board' },
-  { id: 'tankwars', name: 'CAMPUS TANKS', marker: 'CAMPUS TANKS' },
+  { id: 'tankwars', name: 'CAMPUS TANKS', marker: 'Campus Tanks arena' },
 ] as const;
 
 for (const game of games) test(`${game.name} launches its browser client from the unified lobby fixture`, async ({ page }) => {
@@ -21,7 +21,7 @@ for (const game of games) test(`${game.name} launches its browser client from th
     if (path === '/api/rooms' && route.request().method() === 'GET') return route.fulfill({ json: { rooms: [] } });
     if (path === '/api/rooms' && route.request().method() === 'POST') {
       const body = route.request().postDataJSON() as { gameId: string; map: string; mode: string; visibility: string; maxPlayers: number };
-      room = { id: 'room-ui', code: 'ABC123', gameId: body.gameId, visibility: body.visibility, hostId: student.id, map: body.map, mode: body.mode, maxPlayers: body.maxPlayers, status: 'waiting', createdAt: Date.now(), players: [{ id: student.id, username: student.username, displayName: student.visibleName, avatarUrl: '', flair: null, isHost: true, ready: true }, ...(body.gameId === 'chess' ? [opponent] : [])] };
+      room = { id: 'room-ui', code: 'ABC123', gameId: body.gameId, visibility: body.visibility, hostId: student.id, map: body.map, mode: body.mode, maxPlayers: body.maxPlayers, status: 'waiting', createdAt: Date.now(), players: [{ id: student.id, username: student.username, displayName: student.visibleName, avatarUrl: '', flair: null, isHost: true, ready: true }, ...(['chess', 'tankwars'].includes(body.gameId) ? [opponent] : [])] };
       return route.fulfill({ json: room });
     }
     if (path === '/api/rooms/ABC123/start' && room) {
@@ -39,6 +39,7 @@ for (const game of games) test(`${game.name} launches its browser client from th
   await page.getByRole('button', { name: 'START MATCH' }).click();
   if (game.id === 'slither') await expect(page.getByTitle(game.marker)).toBeVisible();
   else if (game.id === 'chess') await expect(page.getByRole('grid', { name: game.marker })).toBeVisible();
+  else if (game.id === 'tankwars') await expect(page.getByLabel(game.marker)).toBeInViewport({ratio:.99});
   else await expect(page.getByText(game.marker, { exact: true }).first()).toBeVisible();
   if (game.id === 'slither' || game.id === 'paperio') {
     for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {

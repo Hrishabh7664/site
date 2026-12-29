@@ -1,38 +1,109 @@
-import { useEffect, useRef, useState } from "react";
-import { io, type Socket } from "socket.io-client";
-import { ArrowLeft } from "lucide-react";
-import { backendBase, tokenKey } from "../../services/api";
-import type { Handoff } from "../../services/types";
+﻿import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
+import { io, type Socket } from 'socket.io-client';
+import { ArrowLeft, Crosshair, Radio } from 'lucide-react';
+import { backendBase, tokenKey } from '../../services/api';
+import type { Handoff } from '../../services/types';
+import { PIGMENTS, tanksRenderer, type Frame, type TanksSnapshot } from './tanksRenderer';
+import './tanks.css';
 
-type Tank={id:string;x:number;y:number;angle:number;hp:number;alive:boolean;score:number;team:number};
-type Shot={id:number;x:number;y:number};
-type Snapshot={gameId:string;width:number;height:number;obstacles:Array<{x:number;y:number;width:number;height:number}>;players:Tank[];projectiles:Shot[];mode:string};
-const palette=["#69e8d0","#ff8f7d","#8fb5ff","#f5d675","#bb9cff","#7ee89a","#ff8fc9","#8be0f7"];
-const button:React.CSSProperties={border:"1px solid #577b8b",background:"#203847",color:"white",borderRadius:8,padding:"9px 13px",cursor:"pointer",display:"inline-flex",alignItems:"center",justifyContent:"center",gap:8};
+type Result = { status: string; players: Array<{ userId: string; score: number; rank: number; winner: boolean }> };
+type Connection = 'Connecting' | 'Live' | 'Reconnecting' | 'Connection interrupted' | 'Session expired';
 
-export default function TanksLaunch({handoff,userId,onReturn}:{handoff:Handoff;userId:string;onReturn:()=>void}){
-  const canvasRef=useRef<HTMLCanvasElement>(null),socketRef=useRef<Socket|null>(null),latest=useRef<Snapshot|null>(null),previous=useRef<Map<string,{x:number;y:number}>>(new Map()),receivedAt=useRef(0),keys=useRef(new Set<string>()),controls=useRef({x:0,y:0,angle:0,fire:false,seq:0});
-  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[status,setStatus]=useState("CONNECTING"),[result,setResult]=useState<{players:Array<{userId:string;score:number;rank:number}>}|null>(null),[compact,setCompact]=useState(window.innerWidth<700);
-  useEffect(()=>{const resize=()=>setCompact(window.innerWidth<700);window.addEventListener("resize",resize);return()=>window.removeEventListener("resize",resize);},[]);
-  useEffect(()=>{const token=localStorage.getItem(tokenKey);if(!token){setStatus("SESSION EXPIRED");return;}const socket=io(backendBase||window.location.origin,{path:handoff.connection.socketPath,transports:["websocket"],auth:{token,sessionId:handoff.sessionId},reconnectionAttempts:12});socketRef.current=socket;
-    socket.on("connect",()=>setStatus("LIVE SERVER MATCH"));socket.on("disconnect",()=>setStatus("RECONNECTING"));socket.on("connect_error",()=>setStatus("CONNECTION ERROR"));
-    socket.on("game:snapshot",(value:Snapshot)=>{if(value?.gameId!=="tankwars")return;previous.current=new Map(latest.current?.players.map(player=>[player.id,{x:player.x,y:player.y}])??[]);latest.current=value;receivedAt.current=performance.now();setSnapshot(value);});
-    socket.on("game:ended",value=>{setResult(value);setStatus("MATCH COMPLETE");});
-    const send=setInterval(()=>{const state=controls.current;const held=keys.current;state.x=Number(held.has("d")||held.has("arrowright"))-Number(held.has("a")||held.has("arrowleft"));state.y=Number(held.has("s")||held.has("arrowdown"))-Number(held.has("w")||held.has("arrowup"));state.fire=state.fire||held.has(" ");if(socket.connected)socket.emit("game:input",{seq:++state.seq,moveX:state.x,moveY:state.y,angle:state.angle,fire:state.fire});},50);
-    return()=>{clearInterval(send);socket.disconnect();socketRef.current=null;};
+export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Handoff; userId: string; onReturn: () => void }) {
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const socket=useRef<Socket|null>(null);
+  const frame=useRef<Frame|null>(null);
+  const seq=useRef(0);
+  const [state,setState]=useState<TanksSnapshot|null>(null);
+  const [connection,setConnection]=useState<Connection>('Connecting');
+  const [result,setResult]=useState<Result|null>(null);
+
+  useEffect(()=>{
+    const token=localStorage.getItem(tokenKey);
+    if (!token) {
+      setConnection('Session expired');
+      return;
+    }
+    const room=io(backendBase||window.location.origin,{
+      path:handoff.connection.socketPath,transports:['websocket'],auth:{token,sessionId:handoff.sessionId},reconnectionAttempts:12,
+    });
+    socket.current=room;
+    room.on('connect',()=>setConnection('Live'));
+    room.on('disconnect',()=>setConnection('Reconnecting'));
+    room.on('connect_error',()=>setConnection('Connection interrupted'));
+    room.on('game:snapshot',(value: TanksSnapshot)=>{
+      if (value?.gameId!=='tankwars') return;
+      const received=performance.now(), last=frame.current;
+      frame.current={state:value,previous:last?.state??null,received,interval:last?Math.max(30,Math.min(85,received-last.received)):50};
+      setState(old=>{
+        const changed=!old||old.phase!==value.phase||old.round!==value.round||old.seconds!==value.seconds||
+          old.roundWinner!==value.roundWinner||old.players.some((tank,i)=>{
+            const next=value.players[i];
+            return !next||tank.ammo!==next.ammo||tank.alive!==next.alive||tank.online!==next.online||tank.score!==next.score;
+          });
+        return changed?value:old;
+      });
+    });
+    room.on('game:ended',(value: Result)=>setResult(value));
+    return ()=>{
+      room.disconnect();
+      socket.current=null;
+    };
   },[handoff.sessionId,handoff.connection.socketPath]);
-  useEffect(()=>{const down=(event:KeyboardEvent)=>{const key=event.key.toLowerCase();if(["w","a","s","d","arrowup","arrowdown","arrowleft","arrowright"," "].includes(key)){keys.current.add(key);event.preventDefault();}};const up=(event:KeyboardEvent)=>{keys.current.delete(event.key.toLowerCase());if(event.key===" ")controls.current.fire=false;};window.addEventListener("keydown",down);window.addEventListener("keyup",up);return()=>{window.removeEventListener("keydown",down);window.removeEventListener("keyup",up);};},[]);
-  useEffect(()=>{const canvas=canvasRef.current;if(!canvas)return;const ctx=canvas.getContext("2d");if(!ctx)return;let frame=0;const resize=()=>{const dpr=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(canvas.clientWidth*dpr);canvas.height=Math.round(canvas.clientHeight*dpr);};const observer=new ResizeObserver(resize);observer.observe(canvas);resize();
-    const draw=()=>{frame=requestAnimationFrame(draw);const state=latest.current;ctx.fillStyle="#0d1e28";ctx.fillRect(0,0,canvas.width,canvas.height);if(!state)return;const sx=canvas.width/state.width,sy=canvas.height/state.height;ctx.save();ctx.scale(sx,sy);
-      ctx.strokeStyle="#274454";ctx.lineWidth=2;for(let x=0;x<state.width;x+=80){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,state.height);ctx.stroke();}for(let y=0;y<state.height;y+=80){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(state.width,y);ctx.stroke();}
-      for(const box of state.obstacles){ctx.fillStyle="#405768";ctx.fillRect(box.x,box.y,box.width,box.height);ctx.strokeStyle="#86a1ad";ctx.strokeRect(box.x,box.y,box.width,box.height);}
-      const alpha=Math.min(1,(performance.now()-receivedAt.current)/50);for(const tank of state.players){if(!tank.alive)continue;const old=previous.current.get(tank.id),x=old?old.x+(tank.x-old.x)*alpha:tank.x,y=old?old.y+(tank.y-old.y)*alpha:tank.y;ctx.save();ctx.translate(x,y);ctx.rotate(tank.angle);ctx.fillStyle=palette[state.players.findIndex(item=>item.id===tank.id)%palette.length]!;ctx.fillRect(-20,-16,40,32);ctx.fillStyle="#172a35";ctx.fillRect(0,-5,30,10);ctx.fillStyle="#dbeaf0";ctx.fillRect(-10,-8,12,16);if(tank.id===userId){ctx.strokeStyle="#fff";ctx.lineWidth=3;ctx.strokeRect(-22,-18,44,36);}ctx.restore();ctx.fillStyle="#0a151c";ctx.fillRect(x-22,y-30,44,5);ctx.fillStyle=tank.hp>50?"#68eeaa":"#ff8478";ctx.fillRect(x-22,y-30,44*tank.hp/100,5);}
-      for(const shot of state.projectiles){ctx.fillStyle="#ffe394";ctx.beginPath();ctx.arc(shot.x,shot.y,6,0,Math.PI*2);ctx.fill();}ctx.restore();};draw();return()=>{cancelAnimationFrame(frame);observer.disconnect();};
+
+  useEffect(()=>{
+    if (canvas.current) return tanksRenderer(canvas.current,()=>frame.current,userId);
   },[userId]);
-  const aim=(event:React.PointerEvent<HTMLCanvasElement>)=>{const me=latest.current?.players.find(player=>player.id===userId),rect=event.currentTarget.getBoundingClientRect(),arena=latest.current;if(!me||!arena)return;const x=(event.clientX-rect.left)/rect.width*arena.width,y=(event.clientY-rect.top)/rect.height*arena.height;controls.current.angle=Math.atan2(y-me.y,x-me.x);};
-  const hold=(key:string,active:boolean)=>{if(active)keys.current.add(key);else keys.current.delete(key);};
-  const me=snapshot?.players.find(player=>player.id===userId),rank=result?.players.find(player=>player.userId===userId)?.rank??(snapshot?[...snapshot.players].sort((a,b)=>b.score-a.score).findIndex(player=>player.id===userId)+1:null);
-  return <main style={{position:"fixed",inset:0,zIndex:1000,background:"#07141c",color:"#edf8fb",display:"flex",flexDirection:"column",fontFamily:"system-ui,sans-serif"}}><header style={{padding:"12px 18px",display:"flex",alignItems:"center",justifyContent:"space-between"}}><button onClick={onReturn} style={button}><ArrowLeft size={15}/> ARCADE</button><strong>CAMPUS TANKS</strong><span>{status}</span></header>
-    <div style={{flex:1,minHeight:0,display:"flex",flexDirection:compact?"column":"row",gap:14,padding:"0 14px 14px"}}><div style={{position:"relative",flex:1,minHeight:0,border:"1px solid #466e7b",borderRadius:10,overflow:"hidden"}}><canvas ref={canvasRef} aria-label="Campus Tanks arena" onPointerMove={aim} onPointerDown={event=>{aim(event);controls.current.fire=true;}} onPointerUp={()=>controls.current.fire=false} onPointerLeave={()=>controls.current.fire=false} style={{width:"100%",height:"100%",display:"block",touchAction:"none"}}/>{result&&<div style={{position:"absolute",inset:0,display:"grid",placeContent:"center",textAlign:"center",background:"#07141ce8"}}><h1>MATCH COMPLETE</h1><p>Rank #{rank} · Score {me?.score??0}</p><button onClick={onReturn} style={button}>RETURN TO ARCADE</button></div>}</div>
-      <aside style={{width:compact?"auto":190,display:"flex",flexDirection:compact?"row":"column",justifyContent:compact?"space-between":undefined,gap:12}}><div><small>YOUR TANK</small><h2 style={{margin:"5px 0"}}>{me?.hp??100} HP</h2><strong>#{rank??"–"} · {me?.score??0} KILLS</strong></div>{!compact&&<div><small>LEADERBOARD</small>{[...(snapshot?.players??[])].sort((a,b)=>b.score-a.score).slice(0,5).map(player=><p key={player.id}>{handoff.players.find(p=>p.id===player.id)?.displayName??"Player"} · {player.score}</p>)}</div>}<div style={{marginTop:compact?0:"auto",display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:4}}><span/><button style={button} onPointerDown={()=>hold("w",true)} onPointerUp={()=>hold("w",false)} aria-label="Move up">↑</button><span/><button style={button} onPointerDown={()=>hold("a",true)} onPointerUp={()=>hold("a",false)} aria-label="Move left">←</button><button style={button} onPointerDown={()=>hold("s",true)} onPointerUp={()=>hold("s",false)} aria-label="Move down">↓</button><button style={button} onPointerDown={()=>hold("d",true)} onPointerUp={()=>hold("d",false)} aria-label="Move right">→</button><button style={{...button,gridColumn:"span 3"}} onPointerDown={()=>controls.current.fire=true} onPointerUp={()=>controls.current.fire=false}>FIRE</button></div>{!compact&&<small>WASD to move · pointer to aim · Space to fire</small>}</aside></div></main>;
+
+  const fire=()=>{
+    const value=frame.current?.state;
+    const me=value?.players.find(tank=>tank.id===userId);
+    if (socket.current?.connected && value?.phase==='playing' && me?.alive && me.ammo>0) {
+      socket.current.emit('game:input',{seq:++seq.current,fire:true});
+    }
+  };
+  const name=(id: string|null)=>handoff.players.find(player=>player.id===id)?.displayName??'Player';
+  const me=state?.players.find(player=>player.id===userId);
+  const winner=result?.players.find(player=>player.winner);
+  const cancelled=result&&result.status!=='completed';
+  const rank=result?.players.find(player=>player.userId===userId);
+  const message=state?.phase==='waiting'||!state?'Waiting for tanks':
+    state.phase==='countdown'?String(state.seconds):
+    state.phase==='intermission'?(state.roundWinner?name(state.roundWinner)+' wins the round':'Round drawn'):
+    state.phase==='finished'?'Final score':!me?.alive?'Eliminated':null;
+
+  return createPortal(<main className="tank-game" aria-label="Campus Tanks">
+    <header className="tank-top">
+      <button className="tank-back" onClick={onReturn}><ArrowLeft size={17}/> Arcade</button>
+      <div className="tank-title"><h1>Campus Tanks</h1><span>{handoff.config.map} arena</span></div>
+      <span className="tank-connection" data-live={connection==='Live'}><Radio size={14}/> {connection}</span>
+    </header>
+    <div className="tank-hud" aria-label="Round scoreboard">
+      {(state?.players??[]).map(tank=><div className="tank-score" aria-label={name(tank.id)} key={tank.id}
+        data-eliminated={state?.phase==='playing'&&!tank.alive} style={{'--team':PIGMENTS[tank.color]?.light} as CSSProperties}>
+        <span className="tank-score-name"><i/>{name(tank.id)}{tank.id===userId&&<small>you</small>}</span>
+        <span className="tank-score-count" aria-label={tank.score+' round wins'}>{tank.score}</span>
+        <span className="tank-magazine" aria-label={tank.ammo+' ammo'}>{Array.from({length:state?.maxAmmo??3},(_,index)=><i key={index} data-loaded={index<tank.ammo}/>)}</span>
+      </div>)}
+    </div>
+    <section className="tank-stage">
+      <button type="button" className="tank-arena" aria-label="Fire and dash" onClick={fire}>
+        <canvas ref={canvas} aria-label="Campus Tanks arena"/>
+      </button>
+      {message&&!result&&<div className="tank-toast" role="status">{message}</div>}
+      {result&&<div className="tank-finish" role="region" aria-label="Match result">
+        <div>
+          <h2>{cancelled?'Match ended':winner?name(winner.userId)+' wins':'Draw'}</h2>
+          {!cancelled&&rank&&<p>Rank {rank.rank} · {rank.score} {rank.score===1?'round win':'round wins'}</p>}
+          <button className="tank-back" onClick={onReturn}>Return to Arcade</button>
+        </div>
+      </div>}
+    </section>
+    <footer className="tank-bottom">
+      <span>Round {state?.round??1} / {state?.totalRounds??3}</span>
+      <span><Crosshair size={16}/> Tap or click to fire and dash</span>
+      <span className="tank-timer" aria-label="Round timer">{state?.phase==='playing'?state.seconds+'s':'—'}</span>
+    </footer>
+  </main>,document.body);
 }

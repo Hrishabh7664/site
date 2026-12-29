@@ -1,0 +1,312 @@
+export type Tank = { id: string; color: number; x: number; y: number; angle: number; alive: boolean; score: number; ammo: number; online: boolean };
+type Shell = { id: number; x: number; y: number; vx: number; vy: number; color: number };
+type Effect = { id: number; x: number; y: number; kind: 'fire' | 'impact' | 'wood' | 'tank'; color: number; angle?: number };
+type Obstacle = { id: number; x: number; y: number; width: number; height: number; kind: 'wood' | 'steel'; hp: number };
+export type TanksSnapshot = {
+  gameId: 'tankwars'; width: number; height: number; map: string; round: number; totalRounds: number; maxAmmo: number;
+  phase: 'waiting' | 'countdown' | 'playing' | 'intermission' | 'finished'; seconds: number; roundWinner: string | null;
+  players: Tank[]; obstacles: Obstacle[]; projectiles: Shell[]; effects: Effect[];
+};
+export type Frame = { state: TanksSnapshot; previous: TanksSnapshot | null; received: number; interval: number };
+type Context = CanvasRenderingContext2D;
+const TAU = Math.PI*2;
+export const PIGMENTS = [
+  { hue: '#f05d55', light: '#ff9a7e', dark: '#a43131' },
+  { hue: '#48a9ed', light: '#8fd7ff', dark: '#2466a7' },
+  { hue: '#7fba5e', light: '#c5e884', dark: '#466e3d' },
+  { hue: '#f4c34c', light: '#ffe88d', dark: '#af701f' },
+];
+
+function shape(ctx: Context, points: number[], fill: string, stroke?: string) {
+  ctx.beginPath();
+  ctx.moveTo(points[0]!,points[1]!);
+  for (let i=2;i<points.length;i+=2) ctx.lineTo(points[i]!,points[i+1]!);
+  ctx.closePath();
+  ctx.fillStyle=fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle=stroke;
+    ctx.stroke();
+  }
+}
+
+function disc(ctx: Context, x: number, y: number, radius: number, fill: string | CanvasGradient) {
+  ctx.fillStyle=fill;
+  ctx.beginPath();
+  ctx.arc(x,y,radius,0,TAU);
+  ctx.fill();
+}
+
+function rounded(ctx: Context, x: number, y: number, w: number, h: number, r: number, fill: string) {
+  ctx.fillStyle=fill;
+  ctx.beginPath();
+  ctx.roundRect(x,y,w,h,r);
+  ctx.fill();
+}
+
+function seeded(seed: number) {
+  let value=seed;
+  return () => {
+    value=(Math.imul(value,1664525)+1013904223)>>>0;
+    return value/4294967296;
+  };
+}
+
+function shrub(ctx: Context, x: number, y: number, scale: number, random: () => number) {
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(scale,scale);
+  disc(ctx,3,6,14,'#73593848');
+  for (let i=0;i<12;i++) {
+    ctx.save();
+    ctx.rotate(i*TAU/12);
+    const length=8+random()*12;
+    shape(ctx,[0,3,length*.68,-4,length,0,length*.58,4],i%3===0?'#929c52':i%2===0?'#61723d':'#758945');
+    ctx.restore();
+  }
+  disc(ctx,0,0,4,'#a9ab5b');
+  ctx.restore();
+}
+
+function makeFloor(state: TanksSnapshot) {
+  const { width,height }=state;
+  const floor=document.createElement('canvas');
+  floor.width=width;
+  floor.height=height;
+  const ctx=floor.getContext('2d')!;
+  const bunker=state.map==='Bunker';
+  const random=seeded(bunker?82:51);
+  const sand=ctx.createLinearGradient(0,0,width,height);
+  sand.addColorStop(0,bunker?'#ddad79':'#efd29c');
+  sand.addColorStop(.5,bunker?'#c89064':'#d4ae75');
+  sand.addColorStop(1,bunker?'#ad7158':'#bc8c5c');
+  ctx.fillStyle=sand;
+  ctx.fillRect(0,0,width,height);
+  for (let i=0;i<170;i++) {
+    const x=random()*width,y=random()*height,r=15+random()*90;
+    const dune=ctx.createRadialGradient(x,y,0,x,y,r);
+    dune.addColorStop(0,i%2?'#fff4b950':'#8a4c212c');
+    dune.addColorStop(1,'#bb875700');
+    disc(ctx,x,y,r,dune);
+  }
+  for (let i=0;i<4900;i++) {
+    const x=random()*width,y=random()*height;
+    ctx.fillStyle=i%3?'#7d4d3325':'#fff2c75c';
+    ctx.fillRect(x,y,1+random()*3,1+random()*2);
+  }
+  for (let i=0;i<25;i++) {
+    const x=45+random()*(width-90), y=45+random()*(height-90);
+    ctx.strokeStyle='#8f5e392b';
+    ctx.lineWidth=2;
+    for(let line=0;line<3;line++) {
+      ctx.beginPath();
+      ctx.moveTo(x,y+line*4);
+      ctx.quadraticCurveTo(x+12,y+line*4+8,x+34,y+line*4+6);
+      ctx.stroke();
+    }
+  }
+  ctx.lineWidth=8;
+  ctx.strokeStyle='#614c38';
+  ctx.strokeRect(5,5,width-10,height-10);
+  ctx.lineWidth=2;
+  ctx.strokeStyle='#ffe8ac9c';
+  ctx.strokeRect(12,12,width-24,height-24);
+  for (const [x,y] of [[32,39],[63,29],[22,310],[35,331],[850,36],[872,55],[867,300],[872,320],[32,598],[61,620],[822,621],[866,609]] as const) shrub(ctx,x,y,.66+random()*.34,random);
+  for (const [x,y] of [[51,55],[859,41],[54,594],[844,594]] as const) {
+    const right=x>width/2, bottom=y>height/2;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(right?-1:1,bottom?-1:1);
+    ctx.lineWidth=4;
+    ctx.strokeStyle='#624c3577';
+    ctx.beginPath();
+    ctx.moveTo(-18,23);
+    ctx.lineTo(-18,-16);
+    ctx.lineTo(24,-16);
+    ctx.stroke();
+    ctx.restore();
+  }
+  return floor;
+}
+
+function paintObstacle(ctx: Context, box: Obstacle) {
+  const { x,y,width:w,height:h }=box;
+  rounded(ctx,x+4,y+8,w,h,7,'#60463158');
+  ctx.save();
+  ctx.translate(x,y);
+  if (box.kind==='steel') {
+    rounded(ctx,0,0,w,h,6,'#383944');
+    rounded(ctx,3,3,w-6,h-9,5,'#747b83');
+    rounded(ctx,7,6,w-14,h-15,4,'#9aa1a3');
+    const long=w>h;
+    const length=long?w:h;
+    ctx.save();
+    if (!long) {
+      ctx.translate(w,0);
+      ctx.rotate(Math.PI/2);
+    }
+    const breadth=long?h:w;
+    rounded(ctx,10,breadth-20,length-20,10,3,'#e9b747');
+    for(let n=13;n<length-20;n+=16) shape(ctx,[n,breadth-10,n+8,breadth-10,n+15,breadth-20,n+7,breadth-20],'#343744');
+    ctx.restore();
+    for (const bx of [9,w-9]) for (const by of [9,h-10]) disc(ctx,bx,by,2.5,'#41454b');
+  } else {
+    rounded(ctx,0,0,w,h,5,'#613724');
+    rounded(ctx,3,3,w-6,h-7,4,box.hp===2?'#bb7243':'#a35a36');
+    for (let p=8;p<w-6;p+=10) {
+      ctx.fillStyle='#7b442d';
+      ctx.fillRect(p,5,2,h-11);
+      ctx.fillStyle='#e09659';
+      ctx.fillRect(p+2,5,1,h-12);
+    }
+    shape(ctx,[4,12,12,4,w-4,h-13,w-12,h-5],'#dc995c','#7b442d');
+    shape(ctx,[w-12,4,w-4,12,12,h-5,4,h-12],'#c6814b','#7b442d');
+    if (box.hp===1) shape(ctx,[2,h*.36,13,h*.53,23,h*.42,33,h*.68,48,h*.75,36,h*.6,28,h*.4,14,h*.43],'#673628');
+  }
+  ctx.restore();
+}
+
+function paintTank(ctx: Context, tank: Tank, own: boolean) {
+  const paint=PIGMENTS[tank.color]!;
+  disc(ctx,tank.x+2,tank.y+5,25,'#61462c52');
+  if (own) {
+    ctx.beginPath();
+    ctx.arc(tank.x,tank.y,29,0,TAU);
+    ctx.lineWidth=2;
+    ctx.strokeStyle='#fff1be';
+    ctx.stroke();
+  }
+  ctx.save();
+  ctx.translate(tank.x,tank.y);
+  ctx.rotate(tank.angle);
+  ctx.lineWidth=2;
+  for (const y of [-17,9]) {
+    rounded(ctx,-20,y,39,9,4,'#252a30');
+    for (let x=-15;x<17;x+=5) rounded(ctx,x,y+1,2,7,1,'#64616a');
+  }
+  shape(ctx,[-19,-8,-12,-15,12,-15,20,-7,20,7,12,15,-12,15,-19,8],paint.dark,'#282930');
+  shape(ctx,[-16,-7,-11,-12,11,-12,17,-7,17,7,11,12,-11,12,-16,7],paint.hue);
+  shape(ctx,[-15,-8,-10,-12,12,-12,16,-8],paint.light);
+  rounded(ctx,1,-4,29,8,3,'#303339');
+  rounded(ctx,7,-3,18,3,1,paint.light);
+  rounded(ctx,23,-6,8,12,2,paint.dark);
+  rounded(ctx,27,-4,4,8,1,'#26282e');
+  disc(ctx,-3,0,9,paint.dark);
+  disc(ctx,-4,-1,7,paint.light);
+  disc(ctx,-4,-1,4,paint.hue);
+  rounded(ctx,-16,-4,4,8,1,'#513d35');
+  ctx.restore();
+  for(let i=0;i<3;i++) {
+    rounded(ctx,tank.x-12+i*8,tank.y-32,6,4,2,i<tank.ammo?paint.light:'#665046');
+  }
+}
+
+function paintShell(ctx: Context, shell: Shell, time: number) {
+  const direction=Math.atan2(shell.vy,shell.vx);
+  ctx.save();
+  ctx.translate(shell.x,shell.y);
+  ctx.rotate(direction);
+  for (let i=0;i<7;i++) {
+    const offset=i*5.4+5;
+    const wobble=Math.sin(time/145-i*.84+shell.id)*i*.55;
+    ctx.globalAlpha=(1-i/7)*.43;
+    disc(ctx,-offset,wobble,2.3+i*.78,i%2?'#fff3d2':'#e3d4be');
+  }
+  ctx.globalAlpha=1;
+  const paint=PIGMENTS[shell.color]!;
+  shape(ctx,[-9,-3,3,-4,7,0,3,4,-9,3],paint.light,'#61372b');
+  disc(ctx,3,0,2.6,'#fff6d0');
+  ctx.restore();
+}
+
+function paintEffect(ctx: Context, effect: Effect, age: number) {
+  const radius=effect.kind==='tank'?58:effect.kind==='wood'?39:25;
+  const progress=age/.70;
+  const random=seeded(effect.id);
+  ctx.save();
+  ctx.translate(effect.x,effect.y);
+  if (effect.kind==='fire') {
+    if (age<.15) {
+      ctx.rotate(effect.angle ?? 0);
+      ctx.globalAlpha=1-age/.15;
+      shape(ctx,[0,-3,10,-10,13,-4,26,0,13,4,10,10,0,3],'#fff5ab');
+      disc(ctx,5,0,4,'#fffde1');
+    }
+  } else {
+    ctx.globalAlpha=Math.max(0,1-progress)*.75;
+    ctx.strokeStyle='#ffedab';
+    ctx.lineWidth=(1-progress)*6+1;
+    ctx.beginPath();
+    ctx.arc(0,0,4+radius*progress,0,TAU);
+    ctx.stroke();
+    const colors=effect.kind==='wood'?['#6a412b','#a5643c','#e2a466']:['#fff0a6','#f69243','#bd4f32','#54505b'];
+    for(let i=0;i<18;i++) {
+      const angle=random()*TAU, speed=.35+random()*.8;
+      const x=Math.cos(angle)*radius*progress*speed,y=Math.sin(angle)*radius*progress*speed;
+      const size=(1.5+random()*5)*(1-progress*.6);
+      if(i%2===0) disc(ctx,x,y,size,colors[i%colors.length]!);
+      else shape(ctx,[x-size,y+1,x+size,y-size,x+size/2,y+size],colors[i%colors.length]!);
+    }
+  }
+  ctx.restore();
+}
+
+export function tanksRenderer(canvas: HTMLCanvasElement, frame: () => Frame | null, userId: string) {
+  const ctx=canvas.getContext('2d');
+  if (!ctx) return () => {};
+  let floor: HTMLCanvasElement | null=null;
+  let frameId=0;
+  let observedRound=0;
+  const births=new Map<number,number>();
+  const resize=()=>{
+    const dpr=Math.min(devicePixelRatio||1,2);
+    canvas.width=Math.round(canvas.clientWidth*dpr);
+    canvas.height=Math.round(canvas.clientHeight*dpr);
+  };
+  const observer=new ResizeObserver(resize);
+  observer.observe(canvas);
+  resize();
+  function render(time: number) {
+    frameId=requestAnimationFrame(render);
+    const sample=frame();
+    if (!sample || !ctx) return;
+    const { state, previous, received, interval }=sample;
+    const { width,height }=state;
+    const portrait=canvas.height>canvas.width;
+    const scale=Math.min(canvas.width/(portrait?height:width),canvas.height/(portrait?width:height));
+    const blend=Math.max(0,Math.min(1,(time-received)/interval));
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.save();
+    ctx.translate(canvas.width/2,canvas.height/2);
+    ctx.scale(scale,scale);
+    if (portrait) ctx.rotate(Math.PI/2);
+    ctx.translate(-width/2,-height/2);
+    if (!floor) floor=makeFloor(state);
+    ctx.drawImage(floor,0,0);
+    if (observedRound!==state.round) {
+      observedRound=state.round;
+      births.clear();
+    }
+    const presentEffects=new Set(state.effects.map(effect=>effect.id));
+    for (const id of births.keys()) if (!presentEffects.has(id)) births.delete(id);
+    for (const box of state.obstacles) paintObstacle(ctx,box);
+    for (const tank of state.players) {
+      if (!tank.alive) continue;
+      const old=previous?.round===state.round ? previous.players.find(item=>item.id===tank.id && item.alive) : undefined;
+      const delta=old ? Math.atan2(Math.sin(tank.angle-old.angle),Math.cos(tank.angle-old.angle)) : 0;
+      paintTank(ctx,old?{...tank,x:old.x+(tank.x-old.x)*blend,y:old.y+(tank.y-old.y)*blend,angle:old.angle+delta*blend}:tank,tank.id===userId);
+    }
+    for (const shell of state.projectiles) {
+      const old=previous?.projectiles.find(item=>item.id===shell.id);
+      paintShell(ctx,old?{...shell,x:old.x+(shell.x-old.x)*blend,y:old.y+(shell.y-old.y)*blend}:shell,time);
+    }
+    for (const effect of state.effects) {
+      if (!births.has(effect.id)) births.set(effect.id,time);
+      const age=(time-births.get(effect.id)!)/1000;
+      if (age<.70) paintEffect(ctx,effect,age);
+    }
+    ctx.restore();
+  }
+  frameId=requestAnimationFrame(render);
+  return ()=>{ cancelAnimationFrame(frameId); observer.disconnect(); };
+}

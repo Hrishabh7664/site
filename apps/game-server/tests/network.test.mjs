@@ -51,11 +51,11 @@ test('two clients receive server snapshots and cannot join another owner', {skip
     assert.equal(white.find(event=>event[0]==='game:ended')?.[1].players.find(player=>player.userId==='player-b').winner,true);
     assert.equal(white.find(event=>event[0]==='game:ended')?.[1].persisted,true);assert.equal(results.some(result=>result.sessionId===chessSessionId),true);
     assert.equal(await redis.exists(`game:pending-result:${chessSessionId}`),0);
-    const tank=await connect('token-a',tankSessionId);for(let i=0;i<30&&!tank.some(event=>event[0]==='game:snapshot');i++)await new Promise(resolve=>setTimeout(resolve,100));
-    const initialTank=tank.find(event=>event[0]==='game:snapshot')?.[1];assert.equal(initialTank.gameId,'tankwars');const x=initialTank.players.find(player=>player.id==='player-a').x;
-    tank.socket.send(`42${JSON.stringify(['game:input',{seq:1,moveX:1,moveY:0,angle:0,fire:true}])}`);
-    for(let i=0;i<30&&!tank.some(event=>event[0]==='game:snapshot'&&event[1].players?.find(player=>player.id==='player-a')?.x>x);i++)await new Promise(resolve=>setTimeout(resolve,100));
-    assert.ok(tank.some(event=>event[0]==='game:snapshot'&&event[1].players?.find(player=>player.id==='player-a')?.x>x));
+    const tank=await connect('token-a',tankSessionId);await connect('token-b',tankSessionId);for(let i=0;i<40&&!tank.some(event=>event[0]==='game:snapshot'&&event[1].phase==='playing');i++)await new Promise(resolve=>setTimeout(resolve,100));
+    const initialTank=tank.find(event=>event[0]==='game:snapshot'&&event[1].phase==='playing')?.[1];assert.equal(initialTank.gameId,'tankwars');
+    tank.socket.send(`42${JSON.stringify(['game:input',{seq:1,fire:true}])}`);
+    for(let i=0;i<30&&!tank.some(event=>event[0]==='game:snapshot'&&event[1].players?.find(player=>player.id==='player-a')?.ammo===2);i++)await new Promise(resolve=>setTimeout(resolve,100));
+    assert.ok(tank.some(event=>event[0]==='game:snapshot'&&event[1].players?.find(player=>player.id==='player-a')?.ammo===2));
     assert.equal((await (await fetch(`http://127.0.0.1:${port}/health`)).json()).rooms,4);
     const remote=await connect('token-a',remoteSessionId,port+1);for(let i=0;i<30&&!remote.some(event=>event[0]==='game:snapshot');i++)await new Promise(resolve=>setTimeout(resolve,100));assert.ok(remote.some(event=>event[0]==='game:snapshot'));
     assert.equal((await (await fetch(`http://127.0.0.1:${port+1}/health`)).json()).rooms,1);
