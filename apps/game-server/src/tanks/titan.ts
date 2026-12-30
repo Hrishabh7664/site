@@ -9,21 +9,26 @@ export const TITAN_BONUS = 2;
 export const TITAN_ID = 'iron-titan';
 export const TITAN_COLOR = 8;
 export const TITAN_BURST_COLOR = 9;
-export const TITAN_SPEED = 92;
+export const TITAN_SPEED = 60;
 const TRACK_RANGE = 530;
+const TURN_SPEED = 1.45;
+const BURST_INTERVAL = 2;
+const BURST_WARNING = .55;
+const SHOT_WARNING = .42;
+const TIMER_EPSILON = 1e-6;
 const TAU = 2*Math.PI;
 const STEERING = [0,.55,-.55,1.05,-1.05,1.58,-1.58,2.35,-2.35,Math.PI];
 const distance = (a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const heading = (a:Point,b:Point)=>Math.atan2(b.y-a.y,b.x-a.x);
 
 export type Titan = DiscBody & {
-  angle:number; hp:number; cooldown:number; windup:number; attacks:number;
+  angle:number; hp:number; cooldown:number; windup:number; burstIn:number;
   targetId:string|null; warning:Attack|null; steering:number|null; repath:number; waypoint:number;
 };
 
 export function spawnTitan(config:NonNullable<TankMap['boss']>):Titan {
   return {...config.spawn,vx:0,vy:0,radius:36,inverseMass:.17,angle:0,hp:TITAN_HEALTH,
-    cooldown:1.45,windup:0,attacks:0,targetId:null,warning:null,steering:null,repath:0,waypoint:0};
+    cooldown:1.45,windup:0,burstIn:BURST_INTERVAL,targetId:null,warning:null,steering:null,repath:0,waypoint:0};
 }
 
 // A segment is occluded when it enters an obstacle on both axes. Movement
@@ -61,29 +66,37 @@ function steer(titan:Titan, aim:number, arena:TankMap, cover:readonly Obstacle[]
 
 function turnTowards(titan:Titan, direction:number, dt:number) {
   const difference=Math.atan2(Math.sin(direction-titan.angle),Math.cos(direction-titan.angle));
-  titan.angle=(titan.angle+Math.max(-2.25*dt,Math.min(2.25*dt,difference))+TAU)%TAU;
+  const turn=TURN_SPEED*dt;
+  titan.angle=(titan.angle+Math.max(-turn,Math.min(turn,difference))+TAU)%TAU;
 }
 
 export function advanceTitan(titan:Titan, arena:TankMap, opponents:readonly Opponent[], cover:readonly Obstacle[], dt:number) {
-  titan.cooldown=Math.max(0,titan.cooldown-dt);
   if(!opponents.length){titan.steering=null;return;}
-  if(titan.warning){
+  titan.cooldown=Math.max(0,titan.cooldown-dt);
+  titan.burstIn-=dt;
+  // Keep the burst cadence independent of aiming and line of sight.
+  if(titan.burstIn<=TIMER_EPSILON){
+    titan.burstIn+=BURST_INTERVAL;
+    titan.warning=null;
+    titan.steering=null;
+    return {color:TITAN_BURST_COLOR,speed:295,shots:Array.from({length:4},(_,index)=>
+      ({angle:titan.angle+index*TAU/4,offset:0}))};
+  }
+  if(titan.burstIn<=BURST_WARNING){
+    titan.warning='burst';
+    titan.steering=null;
+    return;
+  }
+  if(titan.warning==='shot'){
     const target=opponents.find(player=>player.id===titan.targetId);
-    if(target&&titan.warning==='shot') turnTowards(titan,heading(titan,target),dt);
+    if(target) turnTowards(titan,heading(titan,target),dt);
     titan.steering=null;
     titan.windup-=dt;
     if(titan.windup>0) return;
-    const attack=titan.warning;
     titan.warning=null;
     titan.targetId=null;
-    titan.cooldown=attack==='burst'?2.7:1.85;
-    if(attack==='burst') {
-      titan.attacks++;
-      return {color:TITAN_BURST_COLOR,speed:295,shots:Array.from({length:4},(_,index)=>
-        ({angle:titan.angle+index*TAU/4,offset:0}))};
-    }
+    titan.cooldown=1.85;
     if(target&&clearPath(titan,target,cover,5) && Math.abs(Math.sin((heading(titan,target)-titan.angle)/2))<.10) {
-      titan.attacks++;
       return {color:TITAN_COLOR,speed:420,shots:[{angle:titan.angle,offset:-8},{angle:titan.angle,offset:8}]};
     }
     return;
@@ -111,9 +124,10 @@ export function advanceTitan(titan:Titan, arena:TankMap, opponents:readonly Oppo
   if(target){
     const angle=heading(titan,target);
     turnTowards(titan,angle,dt);
-    if(titan.cooldown===0 && Math.abs(Math.sin((angle-titan.angle)/2))<.08 && clearPath(titan,target,cover,5)){
-      titan.warning=titan.attacks%3===2?'burst':'shot';
-      titan.windup=titan.warning==='burst'?.72:.42;
+    if(titan.cooldown===0 && titan.burstIn>BURST_WARNING+SHOT_WARNING &&
+      Math.abs(Math.sin((angle-titan.angle)/2))<.08 && clearPath(titan,target,cover,5)){
+      titan.warning='shot';
+      titan.windup=SHOT_WARNING;
       titan.steering=null;
     }
   } else {

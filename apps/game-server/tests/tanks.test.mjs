@@ -95,7 +95,7 @@ test('Iron Titan takes five player shell hits, pays one finishing bonus and resp
   assert.equal(room.result().length,2);
 });
 
-test('Titan AI uses visible targets, patrol steering and telegraphs a radial burst',()=>{
+test('Titan uses visible targets, slower steering and paired cannon fire',()=>{
   const map=getTankMap('Iron Titan'), titan=spawnTitan(map.boss);
   const close={id:'red',x:700,y:400}, far={id:'blue',x:815,y:565};
   const [wall]=makeCover(map);
@@ -110,23 +110,38 @@ test('Titan AI uses visible targets, patrol steering and telegraphs a radial bur
   const attacks=[];
   for(let i=0;i<400;i++) {
     const attack=advanceTitan(titan,map,[far,close],[],1/30);
-    if(attack) attacks.push(attack);
+    if(attack?.color===TITAN_COLOR) attacks.push(attack);
   }
-  assert.deepEqual(attacks.slice(0,3).map(attack=>[attack.color,attack.shots.length]),[[TITAN_COLOR,2],[TITAN_COLOR,2],[TITAN_BURST_COLOR,4]]);
+  assert.ok(attacks.length>0);
   assert.deepEqual(attacks[0].shots.map(shot=>shot.offset),[-8,8]);
-  const burst=attacks[2].shots;
-  assert.ok(burst.every(({angle},index)=>Math.abs(angle-burst[0].angle-index*Math.PI/2)<.001));
   const room=game(2,'Iron Titan');
   const before=room.snapshot().boss;
   tick(room,32);
   const after=room.snapshot().boss;
   assert.ok(Math.hypot(before.x-after.x,before.y-after.y)>20);
-  let fired=false;
-  for(let i=0;i<180&&!fired;i++) {
-    tick(room,1);
-    fired=room.snapshot().effects.some(effect=>effect.kind==='fire'&&effect.color===TITAN_COLOR);
+  assert.ok(Math.hypot(before.x-after.x,before.y-after.y)<=64);
+  assert.ok(Math.abs(difference(after.angle,before.angle))<=32/30*1.45+.001);
+});
+
+test('Titan telegraphs and fires a four-way burst every two seconds without line of sight',()=>{
+  const map=getTankMap('Iron Titan'), titan=spawnTitan(map.boss);
+  const opponent={id:'red',x:700,y:400};
+  const [wall]=makeCover(map);
+  Object.assign(wall,{x:605,y:374,width:30,height:48});
+  for(let frame=0;frame<60;frame++) assert.equal(advanceTitan(titan,map,[],[wall],1/30),undefined);
+  const bursts=[];
+  for(let frame=1;frame<=180;frame++) {
+    const wasCharging=titan.warning==='burst';
+    const attack=advanceTitan(titan,map,[opponent],[wall],1/30);
+    if(!attack) continue;
+    assert.equal(attack.color,TITAN_BURST_COLOR);
+    assert.ok(wasCharging);
+    assert.equal(titan.steering,null);
+    assert.equal(attack.shots.length,4);
+    assert.ok(attack.shots.every(({angle},index)=>Math.abs(angle-attack.shots[0].angle-index*Math.PI/2)<.001));
+    bursts.push(frame);
   }
-  assert.ok(fired,'Titan engages players in their opening lanes');
+  assert.deepEqual(bursts,[60,120,180]);
 });
 
 test('a short press fires once, reverses the server spin by 20% and does not move',()=>{

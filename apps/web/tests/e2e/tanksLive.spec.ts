@@ -63,8 +63,8 @@ test('Scrapyard and Iron Titan synchronize across authenticated desktop and mobi
           const current=guest.frames.latest()!.boss!;
           return Math.hypot(current.x-initial.x,current.y-initial.y);
         },{timeout:3500}).toBeGreaterThan(20);
-        await expect.poll(()=>guest.frames.shots(8),{timeout:13000}).toBeGreaterThanOrEqual(2);
-        await expect.poll(()=>host.frames.shots(8)).toBeGreaterThanOrEqual(2);
+        await expect.poll(()=>guest.frames.shots(9),{timeout:5000}).toBeGreaterThanOrEqual(4);
+        await expect.poll(()=>host.frames.shots(9)).toBeGreaterThanOrEqual(4);
         const point=host.frames.latest()!.boss!, other=guest.frames.latest()!.boss!;
         expect(Math.hypot(point.x-other.x,point.y-other.y)).toBeLessThan(22);
       }
