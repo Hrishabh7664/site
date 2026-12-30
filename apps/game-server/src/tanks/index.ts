@@ -1,18 +1,21 @@
 import type { Handoff, Input, Simulation } from "../contracts.js";
 
-const ARENA = { width: 900, height: 650 };
+const ARENA = { width: 1100, height: 800 };
 const TANK_RADIUS = 22;
 const SHELL_RADIUS = 5;
 const ROUND_COUNT = 3;
 const ROUND_SECONDS = 40;
 const MAX_AMMO = 3;
 const RELOAD_SECONDS = 1.1;
-const DASH_SECONDS = .22;
-const SPIN = 1.85;
+const HOLD_DELAY = .15;
+const HOLD_LEASE = .38;
+const DRIVE_SPEED = 215;
+const SPIN = 2.22;
 const TAU = Math.PI * 2;
 
 type Obstacle = { id: number; x: number; y: number; width: number; height: number; kind: 'steel' | 'wood'; hp: number };
-type Tank = { id: string; color: number; x: number; y: number; angle: number; alive: boolean; score: number; ammo: number; reload: number; dash: number; dx: number; dy: number };
+type Press = { source?: string; elapsed: number; lease: number };
+type Tank = { id: string; color: number; x: number; y: number; angle: number; spin: number; alive: boolean; score: number; ammo: number; reload: number; press: Press | null; moving: boolean };
 type Shell = { id: number; x: number; y: number; vx: number; vy: number; ownerId: string; color: number };
 type Effect = { id: number; x: number; y: number; kind: 'fire' | 'impact' | 'wood' | 'tank'; color: number; angle?: number; life: number };
 type Phase = 'waiting' | 'countdown' | 'playing' | 'intermission' | 'finished';
@@ -20,21 +23,29 @@ type Layout = Array<[kind: Obstacle['kind'], x: number, y: number, width: number
 
 const MAPS: Record<string, Layout> = {
   Dust: [
-    ['steel', 167, 240, 118, 43], ['steel', 615, 367, 118, 43],
-    ['wood', 378, 208, 54, 54], ['wood', 435, 208, 54, 54],
-    ['wood', 411, 388, 54, 54], ['wood', 468, 388, 54, 54],
-    ['steel', 140, 414, 47, 89], ['steel', 713, 147, 47, 89],
+    ['steel', 267, 315, 118, 43], ['steel', 715, 442, 118, 43],
+    ['wood', 478, 283, 54, 54], ['wood', 535, 283, 54, 54],
+    ['wood', 511, 463, 54, 54], ['wood', 568, 463, 54, 54],
+    ['steel', 240, 489, 47, 89], ['steel', 813, 222, 47, 89],
+    ['wood', 206, 184, 56, 54], ['wood', 838, 562, 56, 54],
+    ['wood', 784, 120, 46, 47], ['wood', 270, 633, 46, 47],
+    ['steel', 355, 139, 102, 35], ['steel', 643, 626, 102, 35],
+    ['wood', 637, 240, 48, 48], ['wood', 415, 512, 48, 48],
   ],
   Bunker: [
-    ['steel', 350, 283, 200, 86], ['steel', 135, 244, 42, 149], ['steel', 723, 258, 42, 149],
-    ['wood', 245, 192, 55, 55], ['wood', 600, 403, 55, 55],
-    ['wood', 249, 407, 55, 55], ['wood', 596, 188, 55, 55],
+    ['steel', 450, 357, 200, 86], ['steel', 228, 319, 42, 149], ['steel', 830, 332, 42, 149],
+    ['wood', 345, 267, 55, 55], ['wood', 700, 478, 55, 55],
+    ['wood', 349, 482, 55, 55], ['wood', 696, 263, 55, 55],
+    ['steel', 195, 166, 112, 33], ['steel', 793, 601, 112, 33],
+    ['steel', 590, 171, 102, 33], ['steel', 408, 596, 102, 33],
+    ['wood', 839, 190, 52, 48], ['wood', 209, 562, 52, 48],
+    ['wood', 463, 216, 50, 50], ['wood', 587, 534, 50, 50],
   ],
 };
 
 const SPAWNS = [
-  { x: 115, y: 112, angle: 0 }, { x: 785, y: 112, angle: Math.PI },
-  { x: 785, y: 538, angle: Math.PI }, { x: 115, y: 538, angle: 0 },
+  { x: 106, y: 400 }, { x: 133, y: 115 }, { x: 550, y: 106 }, { x: 967, y: 115 },
+  { x: 994, y: 400 }, { x: 967, y: 685 }, { x: 550, y: 694 }, { x: 133, y: 685 },
 ];
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(value, low));
 const distanceSquared = (ax: number, ay: number, bx: number, by: number) => (ax-bx)**2 + (ay-by)**2;
@@ -60,10 +71,10 @@ export class TanksSimulation implements Simulation {
   private readonly map: string;
 
   constructor(handoff: Handoff) {
-    if (handoff.players.length < 2 || handoff.players.length > 4) throw new Error('TANKS_REQUIRES_TWO_TO_FOUR_PLAYERS');
+    if (handoff.players.length < 2 || handoff.players.length > 8) throw new Error('TANKS_REQUIRES_TWO_TO_EIGHT_PLAYERS');
     this.map = Object.hasOwn(MAPS, handoff.config.map) ? handoff.config.map : 'Dust';
     this.players = handoff.players.map(({ id }, color) => ({
-      id, color, ...SPAWNS[color]!, alive: false, score: 0, ammo: MAX_AMMO, reload: 0, dash: 0, dx: 0, dy: 0,
+      id, color, x: 0, y: 0, angle: 0, spin: 1, alive: false, score: 0, ammo: MAX_AMMO, reload: 0, press: null, moving: false,
     }));
     this.resetArena();
   }
@@ -75,9 +86,12 @@ export class TanksSimulation implements Simulation {
     this.projectiles = [];
     this.effects = [];
     this.roundWinner = null;
-    for (const tank of this.players) Object.assign(tank, SPAWNS[tank.color], {
-      alive: this.connected.has(tank.id), ammo: MAX_AMMO, reload: 0, dash: 0,
-    });
+    for (const tank of this.players) {
+      const seat = (tank.color + this.round - 1) % this.players.length;
+      const { x, y } = SPAWNS[Math.round(seat*SPAWNS.length/this.players.length)]!;
+      const angle = Math.atan2(ARENA.height/2-y,ARENA.width/2-x);
+      Object.assign(tank,{x,y,angle,spin:1,alive:this.connected.has(tank.id),ammo:MAX_AMMO,reload:0,press:null,moving:false});
+    }
   }
 
   addPlayer(id: string) {
@@ -88,22 +102,41 @@ export class TanksSimulation implements Simulation {
 
   removePlayer(id: string) {
     this.connected.delete(id);
+    const tank = this.players.find(player=>player.id===id);
+    if (tank) this.release(tank);
+  }
+
+  releaseInput(id: string, socketId: string) {
+    const tank = this.players.find(player=>player.id===id);
+    if (tank?.press?.source===socketId) this.release(tank);
+  }
+
+  private release(tank: Tank) {
+    tank.press = null;
+    tank.moving = false;
   }
 
   private effect(x: number, y: number, kind: Effect['kind'], color = -1, angle?: number) {
     this.effects.push({ id: this.nextId++, x, y, kind, color, angle, life: .75 });
   }
 
-  input(id: string, input: Input) {
-    if (this.phase !== 'playing' || input.fire !== true || !this.connected.has(id)) return;
+  input(id: string, input: Input, socketId?: string) {
+    if (this.phase !== 'playing' || !this.connected.has(id)) return;
     const tank = this.players.find(player => player.id === id);
-    if (!tank?.alive || tank.ammo === 0 || tank.dash > 0) return;
+    if (!tank?.alive) return;
+    if (tank.press) {
+      if (tank.press.source !== socketId) return;
+      if (input.tankAction === 'release') this.release(tank);
+      if (input.tankAction === 'hold') tank.press.lease = HOLD_LEASE;
+      return;
+    }
+    if (input.tankAction !== 'press') return;
+    tank.press = { source: socketId, elapsed: 0, lease: HOLD_LEASE };
+    tank.spin *= -1;
+    if (tank.ammo === 0) return;
     const dx = Math.cos(tank.angle), dy = Math.sin(tank.angle);
     if (tank.ammo === MAX_AMMO) tank.reload = RELOAD_SECONDS;
     tank.ammo--;
-    tank.dash = DASH_SECONDS;
-    tank.dx = dx;
-    tank.dy = dy;
     const x = tank.x + dx*22, y = tank.y + dy*22;
     this.effect(x,y,'fire',tank.color,tank.angle);
     this.projectiles.push({ id: this.nextId++, x, y, vx: dx*670, vy: dy*670, ownerId: id, color: tank.color });
@@ -117,7 +150,12 @@ export class TanksSimulation implements Simulation {
   private advanceTanks(dt: number) {
     for (const tank of this.players) {
       if (!tank.alive) continue;
-      tank.angle = (tank.angle + SPIN*dt) % TAU;
+      if (tank.press) {
+        tank.press.lease -= dt;
+        tank.press.elapsed += dt;
+        if (tank.press.lease <= 0) this.release(tank);
+      }
+      if (!tank.press) tank.angle = (tank.angle + tank.spin*SPIN*dt + TAU) % TAU;
       if (tank.ammo < MAX_AMMO) {
         tank.reload -= dt;
         if (tank.reload <= 0) {
@@ -125,13 +163,14 @@ export class TanksSimulation implements Simulation {
           tank.reload += RELOAD_SECONDS;
         }
       }
-      const travel = Math.min(dt, tank.dash) * 235;
-      tank.dash = Math.max(0, tank.dash-dt);
-      const x = tank.x + tank.dx*travel, y = tank.y + tank.dy*travel;
-      if (travel && !this.blocked(tank,x,y)) {
-        tank.x = x;
-        tank.y = y;
-      }
+      tank.moving = false;
+      if (!tank.press || tank.press.elapsed < HOLD_DELAY) continue;
+      const travel = DRIVE_SPEED*dt;
+      const x = tank.x + Math.cos(tank.angle)*travel, y = tank.y + Math.sin(tank.angle)*travel;
+      if (this.blocked(tank,x,y)) continue;
+      tank.x = x;
+      tank.y = y;
+      tank.moving = true;
     }
   }
 
@@ -172,6 +211,7 @@ export class TanksSimulation implements Simulation {
       }
       for (const victim of victims) {
         victim.alive = false;
+        this.release(victim);
         this.effect(victim.x,victim.y,'tank',victim.color);
       }
       this.projectiles = this.projectiles.filter(shot => !destroyed.has(shot.id));
@@ -223,6 +263,7 @@ export class TanksSimulation implements Simulation {
     this.phase = 'intermission';
     this.timeLeft = 2.5;
     this.projectiles = [];
+    for (const tank of this.players) this.release(tank);
   }
 
   snapshot(_id: string) {
@@ -230,8 +271,8 @@ export class TanksSimulation implements Simulation {
       gameId: this.gameId, ...ARENA, map: this.map, round: this.round, totalRounds: ROUND_COUNT, maxAmmo: MAX_AMMO,
       phase: this.phase, seconds: Math.max(0, Math.ceil(this.timeLeft)), roundWinner: this.roundWinner,
       obstacles: this.obstacles.filter(box => box.hp > 0),
-      players: this.players.map(({ id, color, x, y, angle, alive, score, ammo }) =>
-        ({ id, color, x, y, angle, alive, score, ammo, online: this.connected.has(id) })),
+      players: this.players.map(({ id, color, x, y, angle, alive, score, ammo, press, moving }) =>
+        ({ id, color, x, y, angle, alive, score, ammo, pressed: press!==null, moving, online: this.connected.has(id) })),
       projectiles: this.projectiles.map(({ id, x, y, vx, vy, color }) => ({ id, x, y, vx, vy, color })),
       effects: this.effects.map(({ life: _, ...effect }) => effect),
     };

@@ -20,7 +20,7 @@ Territory Trails ticks at 20 Hz with 10 Hz snapshots. The server uses typed arra
 
 Campus Chess uses chess.js to enforce legal moves, assigns colors from the admitted roster, and handles promotion, draw offers, resignation, and clocks on the server. Blitz gives each player three minutes and Rapid gives each player ten. Only the active clock runs. Reconnecting preserves the clock, and results include the selected time control. [chess.js](https://github.com/jhlywa/chess.js)
 
-Campus Tanks ticks at 30 Hz and sends 20 Hz snapshots. Two to four players compete over three rounds on Dust or Bunker. One fire input launches a shell and dashes in the server-controlled direction. The server checks collisions, tracks ammunition and obstacles, and awards a point to the last surviving tank in each round. The browser interpolates snapshots. Empty rooms suspend gameplay and are released after three seconds, with the match recorded as abandoned.
+Campus Tanks ticks at 30 Hz and sends 20 Hz snapshots. Two to eight players compete over three rounds on Dust or Bunker. A press launches one shell when ammunition is available and reverses the tank's rotation direction. A hold locks the heading and drives forward after 150 ms. Sequenced hold heartbeats renew a 380 ms server lease. Release, disconnection, or lease expiry stops movement. The server handles collisions, ammunition, obstacles, and scoring. The browser interpolates snapshots. Empty rooms suspend gameplay and are released after three seconds, with the match recorded as abandoned.
 
 ## Remaining gates
 

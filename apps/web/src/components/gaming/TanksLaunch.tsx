@@ -15,9 +15,25 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
   const socket=useRef<Socket|null>(null);
   const frame=useRef<Frame|null>(null);
   const seq=useRef(0);
+  const activeInput=useRef<number|'space'|null>(null);
   const [state,setState]=useState<TanksSnapshot|null>(null);
   const [connection,setConnection]=useState<Connection>('Connecting');
   const [result,setResult]=useState<Result|null>(null);
+
+  function beginInput(source: number|'space') {
+    const match=frame.current?.state;
+    if (activeInput.current!==null || !socket.current?.connected || match?.phase!=='playing' ||
+        !match.players.some(tank=>tank.id===userId&&tank.alive)) return false;
+    activeInput.current=source;
+    socket.current.emit('game:input',{seq:++seq.current,tankAction:'press'});
+    return true;
+  }
+
+  function releaseInput(source?: number|'space') {
+    if (activeInput.current===null || source!==undefined && source!==activeInput.current) return;
+    activeInput.current=null;
+    if (socket.current?.connected) socket.current.emit('game:input',{seq:++seq.current,tankAction:'release'});
+  }
 
   useEffect(()=>{
     const token=localStorage.getItem(tokenKey);
@@ -30,12 +46,16 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
     });
     socket.current=room;
     room.on('connect',()=>setConnection('Live'));
-    room.on('disconnect',()=>setConnection('Reconnecting'));
+    room.on('disconnect',()=>{
+      releaseInput();
+      setConnection('Reconnecting');
+    });
     room.on('connect_error',()=>setConnection('Connection interrupted'));
     room.on('game:snapshot',(value: TanksSnapshot)=>{
       if (value?.gameId!=='tankwars') return;
       const received=performance.now(), last=frame.current;
       frame.current={state:value,previous:last?.state??null,received,interval:last?Math.max(30,Math.min(85,received-last.received)):50};
+      if (value.phase!=='playing'||!value.players.some(tank=>tank.id===userId&&tank.alive)) releaseInput();
       setState(old=>{
         const changed=!old||old.phase!==value.phase||old.round!==value.round||old.seconds!==value.seconds||
           old.roundWinner!==value.roundWinner||old.players.some((tank,i)=>{
@@ -45,24 +65,55 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
         return changed?value:old;
       });
     });
-    room.on('game:ended',(value: Result)=>setResult(value));
+    room.on('game:ended',(value: Result)=>{
+      releaseInput();
+      setResult(value);
+    });
+    const keepAlive=window.setInterval(()=>{
+      if(activeInput.current!==null&&room.connected) room.volatile.emit('game:input',{seq:++seq.current,tankAction:'hold'});
+    },100);
     return ()=>{
+      clearInterval(keepAlive);
+      releaseInput();
+      room.removeAllListeners();
       room.disconnect();
       socket.current=null;
     };
-  },[handoff.sessionId,handoff.connection.socketPath]);
+  },[handoff.sessionId,handoff.connection.socketPath,userId]);
 
   useEffect(()=>{
     if (canvas.current) return tanksRenderer(canvas.current,()=>frame.current,userId);
   },[userId]);
 
-  const fire=()=>{
-    const value=frame.current?.state;
-    const me=value?.players.find(tank=>tank.id===userId);
-    if (socket.current?.connected && value?.phase==='playing' && me?.alive && me.ammo>0) {
-      socket.current.emit('game:input',{seq:++seq.current,fire:true});
-    }
-  };
+  useEffect(()=>{
+    const keydown=(event: KeyboardEvent)=>{
+      if (event.code!=='Space'||event.defaultPrevented) return;
+      const target=event.target;
+      if (target instanceof Element && target.closest('input,textarea,select,[contenteditable],a,button:not(.tank-arena)')) return;
+      event.preventDefault();
+      if (!event.repeat) beginInput('space');
+    };
+    const keyup=(event: KeyboardEvent)=>{
+      if (event.code==='Space'&&activeInput.current==='space') {
+        event.preventDefault();
+        releaseInput('space');
+      }
+    };
+    const blur=()=>releaseInput();
+    const visibility=()=>{if(document.hidden) releaseInput();};
+    window.addEventListener('keydown',keydown);
+    window.addEventListener('keyup',keyup);
+    window.addEventListener('blur',blur);
+    window.addEventListener('pagehide',blur);
+    document.addEventListener('visibilitychange',visibility);
+    return ()=>{
+      window.removeEventListener('keydown',keydown);
+      window.removeEventListener('keyup',keyup);
+      window.removeEventListener('blur',blur);
+      window.removeEventListener('pagehide',blur);
+      document.removeEventListener('visibilitychange',visibility);
+    };
+  },[userId]);
   const name=(id: string|null)=>handoff.players.find(player=>player.id===id)?.displayName??'Player';
   const me=state?.players.find(player=>player.id===userId);
   const winner=result?.players.find(player=>player.winner);
@@ -79,7 +130,7 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
       <div className="tank-title"><h1>Campus Tanks</h1><span>{handoff.config.map} arena</span></div>
       <span className="tank-connection" data-live={connection==='Live'}><Radio size={14}/> {connection}</span>
     </header>
-    <div className="tank-hud" aria-label="Round scoreboard">
+    <div className="tank-hud" role="group" aria-label="Round scoreboard">
       {(state?.players??[]).map(tank=><div className="tank-score" aria-label={name(tank.id)} key={tank.id}
         data-eliminated={state?.phase==='playing'&&!tank.alive} style={{'--team':PIGMENTS[tank.color]?.light} as CSSProperties}>
         <span className="tank-score-name"><i/>{name(tank.id)}{tank.id===userId&&<small>you</small>}</span>
@@ -88,7 +139,13 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
       </div>)}
     </div>
     <section className="tank-stage">
-      <button type="button" className="tank-arena" aria-label="Fire and dash" onClick={fire}>
+      <button type="button" className="tank-arena" aria-label="Fire or hold to drive" onContextMenu={event=>event.preventDefault()}
+        onPointerDown={event=>{
+          if(event.isPrimary && event.button===0 && beginInput(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerUp={event=>releaseInput(event.pointerId)} onPointerCancel={event=>releaseInput(event.pointerId)}
+        onLostPointerCapture={event=>releaseInput(event.pointerId)} onBlur={()=>releaseInput()}
+        onClick={event=>{if(event.detail===0&&beginInput('space')) releaseInput('space');}}>
         <canvas ref={canvas} aria-label="Campus Tanks arena"/>
       </button>
       {message&&!result&&<div className="tank-toast" role="status">{message}</div>}
@@ -102,7 +159,7 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
     </section>
     <footer className="tank-bottom">
       <span>Round {state?.round??1} / {state?.totalRounds??3}</span>
-      <span><Crosshair size={16}/> Tap or click to fire and dash</span>
+      <span><Crosshair size={16}/> Press to fire · Hold to drive</span>
       <span className="tank-timer" aria-label="Round timer">{state?.phase==='playing'?state.seconds+'s':'—'}</span>
     </footer>
   </main>,document.body);

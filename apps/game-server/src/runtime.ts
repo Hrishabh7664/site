@@ -32,7 +32,8 @@ export class RoomRuntime {
   leave(userId:string,socketId:string){
     const sockets=this.connected.get(userId);
     if(!sockets?.delete(socketId))return;
-    if(this.handoff.gameId==='chess')this.lastSeq.delete(socketId);
+    this.lastSeq.delete(socketId);
+    this.simulation.releaseInput?.(userId,socketId);
     if(sockets.size===0){this.connected.delete(userId);this.simulation.removePlayer(userId);}
     this.watchEmpty();
   }
@@ -48,14 +49,16 @@ export class RoomRuntime {
     this.stop();
     void this.end(this,status).catch(()=>console.error('Game room finalization failed'));
   }
-  input(userId:string,raw:unknown,socketId?:string){if(this.ending||!this.connected.has(userId)||!raw||typeof raw!=="object"){this.metrics.inputRejected++;return false;}const value=raw as Input;
-    const sequenceKey=this.handoff.gameId==='chess'&&socketId?socketId:userId;
+  input(userId:string,raw:unknown,socketId?:string){const sockets=this.connected.get(userId);if(this.ending||!sockets||socketId&&!sockets.has(socketId)||!raw||typeof raw!=="object"){this.metrics.inputRejected++;return false;}const value=raw as Input;
+    const perSocket=this.handoff.gameId==='chess'||this.handoff.gameId==='tankwars';
+    const sequenceKey=perSocket&&socketId?socketId:userId;
     if(!Number.isSafeInteger(value.seq)||value.seq<0||value.seq<=(this.lastSeq.get(sequenceKey)??-1)){this.metrics.inputRejected++;return false;}
     if(value.angle!==undefined&&(!Number.isFinite(value.angle)||Math.abs(value.angle)>Math.PI*2)){this.metrics.inputRejected++;return false;}
     for(const n of [value.moveX,value.moveY])if(n!==undefined&&(!Number.isFinite(n)||Math.abs(n)>1)){this.metrics.inputRejected++;return false;}
+    if(this.handoff.gameId==='tankwars'&&(!value.tankAction||!['press','hold','release'].includes(value.tankAction))){this.metrics.inputRejected++;return false;}
     const now=Date.now(),window=this.inputWindow.get(userId);const next=!window||now-window.since>=1000?{since:now,count:1}:{since:window.since,count:window.count+1};this.inputWindow.set(userId,next);
     if(next.count>45){this.metrics.inputRejected++;return false;}
-    this.lastSeq.set(sequenceKey,value.seq);this.simulation.input(userId,value);
+    this.lastSeq.set(sequenceKey,value.seq);this.simulation.input(userId,value,socketId);
     if(this.simulation.snapshotRate===0){this.broadcastSnapshots();if(this.simulation.finished())this.finish('completed');}
     return true;
   }

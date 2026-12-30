@@ -1,4 +1,4 @@
-﻿import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import type { TanksSnapshot } from '../../src/components/gaming/tanksRenderer';
 
@@ -23,25 +23,37 @@ const ready=(page: Page)=>page.getByRole('dialog',{name:'Ready Room'});
 function observeTanks(page: Page) {
   let latest: TanksSnapshot|undefined;
   let received=0;
+  let previous: TanksSnapshot|undefined;
+  const shots=new Map<number,number>();
+  const sent=new Map<string,number>();
+  let observedPress:number|undefined;
   page.on('websocket',socket=>{
     if (!socket.url().includes('/game/')) return;
+    socket.on('framesent',({payload})=>{
+      if (typeof payload!=='string'||!payload.startsWith('42')) return;
+      const [event,data]=JSON.parse(payload.slice(2));
+      if (event==='game:input'&&data.tankAction==='press') sent.set('press',performance.now());
+    });
     socket.on('framereceived',({payload})=>{
       if (typeof payload!=='string'||!payload.startsWith('42')) return;
       const [event,data]=JSON.parse(payload.slice(2));
       if (event==='game:snapshot'&&data.gameId==='tankwars') {
+        previous=latest;
         latest=data;
+        if (data.players.some((tank:{pressed:boolean})=>tank.pressed)&&!previous?.players.some(tank=>tank.pressed)) observedPress=performance.now();
+        for(const effect of data.effects) if(effect.kind==="fire") shots.set(effect.id,effect.color);
         received=performance.now();
       }
     });
   });
-  return { latest:()=>latest, received:()=>received };
+  return { latest:()=>latest, previous:()=>previous, received:()=>received, observedPress:()=>observedPress, sentPress:()=>sent.get('press'), shots:(color:number)=>[...shots.values()].filter(value=>value===color).length };
 }
-const fire=(page: Page)=>page.getByRole('button',{name:'Fire and dash'});
+const fire=(page: Page)=>page.getByRole('button',{name:'Fire or hold to drive'});
 
 test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile taps, round resets and empty cleanup',async({browser,baseURL,request},info)=>{
   test.skip(info.project.name!=='desktop','This test opens its own desktop and mobile contexts');
-  test.setTimeout(95000);
-  const accounts=await Promise.all(Array.from({length:6},()=>account(request)));
+  test.setTimeout(140000);
+  const accounts=await Promise.all(Array.from({length:14},()=>account(request)));
   const sessions=await Promise.all(accounts.map(async(account,index)=>{
     const mobile=index%2===1;
     const context=await browser.newContext({baseURL,viewport:mobile?{width:390,height:720}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile});
@@ -53,7 +65,9 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     await page.goto('/gaming');
     return { ...account, context, page, frames };
   }));
-  const [red,blue,otherHost,otherGuest,green,yellow]=sessions;
+  const [red,blue,otherHost,otherGuest,green,yellow,fullHost,...fullGuests]=sessions;
+  const four=[otherHost,otherGuest,green,yellow], eight=[fullHost,...fullGuests];
+  const latencies:number[]=[];
   const call=async(player:typeof red,path:string,data?:object)=>{
     const options={headers:{Authorization:'Bearer '+player.token}};
     return data===undefined?request.get('/api'+path,options):request.post('/api'+path,{...options,data});
@@ -68,13 +82,13 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     await game.getByRole('button',{name:'CREATE',exact:true}).click();
     await player.page.locator('select[name="map"]').selectOption(map);
     await player.page.locator('select[name="maxPlayers"]').selectOption(String(size));
-    if (size===4) await player.page.getByText('PRIVATE',{exact:true}).click();
+    if (size>2) await player.page.getByText('PRIVATE',{exact:true}).click();
     await player.page.getByRole('button',{name:/^create room$/i}).click();
     return ready(player.page).locator('.code-box strong').innerText();
   }
   async function lineUpShot(round: number) {
     // Use the same one-click control as a player. A straight opening lane exists on Dust.
-    for (let attempt=0;attempt<5;attempt++) {
+    for (let attempt=0;attempt<9;attempt++) {
       await expect.poll(()=>red.frames.latest()?.phase).toBe('playing');
       const deadline=performance.now()+4500;
       while(performance.now()<deadline) {
@@ -82,8 +96,12 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
         const shooter=value?.players[0], target=value?.players[1];
         if (value?.round===round&&shooter&&target) {
           const turn=Math.PI*2;
-          const ahead=(Math.atan2(target.y-shooter.y,target.x-shooter.x)-shooter.angle+turn*2)%turn;
-          const delay=ahead/1.85*1000-(performance.now()-red.frames.received())-8;
+          const last=red.frames.previous()?.players[0];
+          if (!last) continue;
+          const delta=Math.atan2(Math.sin(shooter.angle-last.angle),Math.cos(shooter.angle-last.angle));
+          const spin=Math.sign(delta);
+          const ahead=(spin*(Math.atan2(target.y-shooter.y,target.x-shooter.x)-shooter.angle)+turn*2)%turn;
+          const delay=ahead/2.22*1000-(performance.now()-red.frames.received())-12;
           if(delay>4&&delay<220) {
             await red.page.waitForTimeout(delay);
             await fire(red.page).evaluate(button=>(button as HTMLButtonElement).click());
@@ -105,17 +123,19 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
   }
   try {
     const base={gameId:'tankwars',map:'Dust',mode:'ffa',visibility:'public'};
-    for(const maxPlayers of [1,5]) expect((await call(red,'/rooms',{...base,maxPlayers})).status()).toBe(400);
-    const [dust,bunker]=await Promise.all([create(red,'Dust',2),create(otherHost,'Bunker',4)]);
+    for(const maxPlayers of [1,9]) expect((await call(red,'/rooms',{...base,maxPlayers})).status()).toBe(400);
+    const [dust,bunker,full]=await Promise.all([create(red,'Dust',2),create(otherHost,'Bunker',4),create(fullHost,'Dust',8)]);
     const listings=await (await call(blue,'/rooms?gameId=tankwars')).json();
     expect(listings.rooms).toContainEqual(expect.objectContaining({code:dust,maxPlayers:2}));
     expect(listings.rooms).not.toContainEqual(expect.objectContaining({code:bunker}));
     await expect(ready(red.page).getByRole('button',{name:'Waiting for players',exact:true})).toBeDisabled();
     expect((await call(red,'/rooms/'+dust+'/start',{})).status()).toBe(409);
     await join(blue.page,dust);
-    for (const player of [otherGuest,green,yellow]) await join(player.page,bunker);
-    for (const player of [blue,otherGuest,green,yellow]) await ready(player.page).getByRole('button',{name:"I'm ready"}).click();
-    await Promise.all([red,otherHost].map(player=>ready(player.page).getByRole('button',{name:'Start match',exact:true}).click()));
+    await Promise.all([joinFour(),joinEight()]);
+    async function joinFour(){for(const player of four.slice(1)) await join(player.page,bunker);}
+    async function joinEight(){for(const player of fullGuests) await join(player.page,full);}
+    await Promise.all([blue,...four.slice(1),...fullGuests].map(player=>ready(player.page).getByRole('button',{name:"I'm ready"}).click()));
+    await Promise.all([red,otherHost,fullHost].map(player=>ready(player.page).getByRole('button',{name:'Start match',exact:true}).click()));
     for (const player of sessions) await expect(fire(player.page)).toBeInViewport({ratio:.99});
     await expect.poll(()=>otherGuest.frames.latest()?.phase).toBe('playing');
     await expect.poll(()=>red.frames.latest()?.phase).toBe('playing');
@@ -123,24 +143,84 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     expect(red.frames.latest()?.players.map(tank=>tank.id)).toEqual([red.user.id,blue.user.id]);
     expect(otherGuest.frames.latest()?.map).toBe('Bunker');
     expect(red.frames.latest()?.map).toBe('Dust');
-    const before=otherGuest.frames.latest()?.players.find(tank=>tank.id===otherGuest.user.id);
-    await fire(otherGuest.page).tap();
-    await expect.poll(()=>otherHost.frames.latest()?.players.find(tank=>tank.id===otherGuest.user.id)?.ammo).toBe(2);
-    await expect.poll(()=>{
-      const tank=otherHost.frames.latest()?.players.find(tank=>tank.id===otherGuest.user.id);
-      return Math.hypot((tank?.x??0)-(before?.x??0),(tank?.y??0)-(before?.y??0));
-    }).toBeGreaterThan(12);
+    await expect.poll(()=>fullHost.frames.latest()?.phase).toBe('playing');
+    expect(fullHost.frames.latest()?.players.map(tank=>tank.color)).toEqual([0,1,2,3,4,5,6,7]);
+    expect(fullHost.frames.latest()).toMatchObject({width:1100,height:800});
+    expect(fullHost.frames.latest()?.players.map(tank=>tank.id)).toEqual(eight.map(player=>player.user.id));
+
+    const score=fullGuests[0].page.getByRole('group',{name:'Round scoreboard'});
+    await expect(score.locator('.tank-score')).toHaveCount(8);
+    const hud=await score.boundingBox(), arena=await fire(fullGuests[0].page).boundingBox();
+    expect(hud!.y+hud!.height).toBeLessThan(arena!.y);
+
+    const tapper=otherGuest, observer=otherHost;
+    const grab=(watch:typeof red, player:typeof red)=>watch.frames.latest()?.players.find(tank=>tank.id===player.user.id);
+    const before=grab(observer,tapper)!;
+    const turns=(a:number,b:number)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+    const angle=before.angle;
+    await expect.poll(()=>turns(grab(observer,tapper)!.angle,angle),{intervals:[20],timeout:400}).toBeGreaterThan(.1);
+    await fire(tapper.page).tap();
+    await expect.poll(()=>observer.frames.shots(before.color)).toBe(1);
+    await expect.poll(()=>grab(observer,tapper),{intervals:[20,50]}).toMatchObject({x:before.x,y:before.y,pressed:false});
+    const afterTap=grab(observer,tapper)!.angle;
+    await expect.poll(()=>turns(grab(observer,tapper)!.angle,afterTap),{intervals:[20],timeout:400}).toBeLessThan(-.1);
+
+    const touch=await tapper.context.newCDPSession(tapper.page);
+    const touchArea=(await fire(tapper.page).boundingBox())!;
+    const touchPoint={x:touchArea.x+touchArea.width/2,y:touchArea.y+touchArea.height/2};
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[touchPoint]});
+    await expect.poll(()=>grab(observer,tapper)?.moving,{intervals:[20,50]}).toBe(true);
+    latencies.push(observer.frames.observedPress()!-tapper.frames.sentPress()!);
+    const driving=grab(observer,tapper)!, distance=(a:typeof driving,b:typeof driving)=>Math.hypot(a.x-b.x,a.y-b.y);
+    await expect.poll(()=>distance(grab(observer,tapper)!,driving),{intervals:[30,60]}).toBeGreaterThan(23);
+    // A continued hold survives an ammo refill without launching a second shot.
+    await expect.poll(()=>grab(observer,tapper),{intervals:[30,60]}).toMatchObject({pressed:true,angle:driving.angle,ammo:3});
+    expect(observer.frames.shots(before.color)).toBe(2);
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await expect.poll(()=>grab(observer,tapper)?.moving).toBe(false);
+    const touchStopped=grab(observer,tapper)!;
+    await expect.poll(()=>turns(grab(observer,tapper)!.angle,touchStopped.angle),{intervals:[20],timeout:400}).toBeGreaterThan(.1);
+    expect(distance(grab(observer,tapper)!,touchStopped)).toBe(0);
+
+    const watchFull=fullGuests[0];
+    const box=(await fire(fullHost.page).boundingBox())!;
+    await fullHost.page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await fullHost.page.mouse.down();
+    await expect.poll(()=>grab(watchFull,fullHost)?.moving).toBe(true);
+    latencies.push(watchFull.frames.observedPress()!-fullHost.frames.sentPress()!);
+    const remote=grab(watchFull,fullHost)!, local=grab(fullHost,fullHost)!;
+    expect(distance(remote,local)).toBeLessThan(34);
+    await fullHost.page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    await expect.poll(()=>grab(watchFull,fullHost)?.pressed).toBe(false);
+    await fullHost.page.mouse.up();
+
+    await fullHost.page.keyboard.down('Space');
+    await expect.poll(()=>grab(watchFull,fullHost)?.moving).toBe(true);
+    latencies.push(watchFull.frames.observedPress()!-fullHost.frames.sentPress()!);
+    await fullHost.page.keyboard.up('Space');
+    await expect.poll(()=>grab(watchFull,fullHost)?.pressed).toBe(false);
+    expect(watchFull.frames.shots(0)).toBe(2);
+
+    await fullHost.page.keyboard.down('Space');
+    await expect.poll(()=>grab(watchFull,fullHost)?.pressed).toBe(true);
+    latencies.push(watchFull.frames.observedPress()!-fullHost.frames.sentPress()!);
+    await fullHost.context.close();
+    await expect.poll(()=>grab(watchFull,fullHost)).toMatchObject({online:false,moving:false,pressed:false});
+    expect(latencies.every(sample=>sample>=0&&sample<500)).toBe(true);
+    console.log('Tanks observed press propagation (ms): '+latencies.map(sample=>sample.toFixed(1)).join(', '));
+
     expect(red.frames.latest()?.players.every(tank=>tank.ammo===3)).toBe(true);
     const emptyAt=performance.now();
-    await Promise.all([otherHost,otherGuest,green,yellow].map(player=>player.context.close()));
-    await expect.poll(async()=>(await call(otherHost,'/rooms/code/'+bunker)).status(),{timeout:5100,intervals:[100,200]}).toBe(404);
+    await Promise.all([...four,...fullGuests].map(player=>player.context.close()));
+    for(const [host,code] of [[otherHost,bunker],[fullHost,full]] as const) {
+      await expect.poll(async()=>(await call(host,'/rooms/code/'+code)).status(),{timeout:4600,intervals:[100,200]}).toBe(404);
+      await expect.poll(async()=>{
+        const history=await (await call(host,'/matches')).json();
+        return history.matches[0]?.status;
+      }).toBe('abandoned');
+    }
     expect(performance.now()-emptyAt).toBeGreaterThan(2700);
     expect((await call(red,'/rooms/code/'+dust)).status()).toBe(200);
-    await expect.poll(async()=>{
-      const history=await (await call(otherHost,'/matches')).json();
-      return history.matches[0]?.status;
-    }).toBe('abandoned');
-
     for(let round=1;round<=3;round++) {
       await expect.poll(()=>blue.frames.latest()?.round,{timeout:6000}).toBe(round);
       await lineUpShot(round);

@@ -53,7 +53,7 @@ test('two clients receive server snapshots and cannot join another owner', {skip
     assert.equal(await redis.exists(`game:pending-result:${chessSessionId}`),0);
     const tank=await connect('token-a',tankSessionId);await connect('token-b',tankSessionId);for(let i=0;i<40&&!tank.some(event=>event[0]==='game:snapshot'&&event[1].phase==='playing');i++)await new Promise(resolve=>setTimeout(resolve,100));
     const initialTank=tank.find(event=>event[0]==='game:snapshot'&&event[1].phase==='playing')?.[1];assert.equal(initialTank.gameId,'tankwars');
-    tank.socket.send(`42${JSON.stringify(['game:input',{seq:1,fire:true}])}`);
+    tank.socket.send(`42${JSON.stringify(['game:input',{seq:1,tankAction:'press'}])}`);
     for(let i=0;i<30&&!tank.some(event=>event[0]==='game:snapshot'&&event[1].players?.find(player=>player.id==='player-a')?.ammo===2);i++)await new Promise(resolve=>setTimeout(resolve,100));
     assert.ok(tank.some(event=>event[0]==='game:snapshot'&&event[1].players?.find(player=>player.id==='player-a')?.ammo===2));
     assert.equal((await (await fetch(`http://127.0.0.1:${port}/health`)).json()).rooms,4);

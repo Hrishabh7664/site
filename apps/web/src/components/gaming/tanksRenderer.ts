@@ -1,4 +1,4 @@
-export type Tank = { id: string; color: number; x: number; y: number; angle: number; alive: boolean; score: number; ammo: number; online: boolean };
+export type Tank = { id: string; color: number; x: number; y: number; angle: number; alive: boolean; score: number; ammo: number; pressed: boolean; moving: boolean; online: boolean };
 type Shell = { id: number; x: number; y: number; vx: number; vy: number; color: number };
 type Effect = { id: number; x: number; y: number; kind: 'fire' | 'impact' | 'wood' | 'tank'; color: number; angle?: number };
 type Obstacle = { id: number; x: number; y: number; width: number; height: number; kind: 'wood' | 'steel'; hp: number };
@@ -15,6 +15,10 @@ export const PIGMENTS = [
   { hue: '#48a9ed', light: '#8fd7ff', dark: '#2466a7' },
   { hue: '#7fba5e', light: '#c5e884', dark: '#466e3d' },
   { hue: '#f4c34c', light: '#ffe88d', dark: '#af701f' },
+  { hue: '#a485e0', light: '#d4bbff', dark: '#66439c' },
+  { hue: '#48c4b8', light: '#9ceee2', dark: '#297a74' },
+  { hue: '#fa974e', light: '#ffc294', dark: '#a6532f' },
+  { hue: '#db78a9', light: '#ffc1df', dark: '#963f71' },
 ];
 
 function shape(ctx: Context, points: number[], fill: string, stroke?: string) {
@@ -111,8 +115,24 @@ function makeFloor(state: TanksSnapshot) {
   ctx.lineWidth=2;
   ctx.strokeStyle='#ffe8ac9c';
   ctx.strokeRect(12,12,width-24,height-24);
-  for (const [x,y] of [[32,39],[63,29],[22,310],[35,331],[850,36],[872,55],[867,300],[872,320],[32,598],[61,620],[822,621],[866,609]] as const) shrub(ctx,x,y,.66+random()*.34,random);
-  for (const [x,y] of [[51,55],[859,41],[54,594],[844,594]] as const) {
+  const patches = bunker ? [[.24,.16],[.72,.83],[.65,.19],[.35,.81]] : [[.25,.26],[.75,.74],[.33,.16],[.67,.84],[.47,.48],[.53,.52]];
+  for (const [u,v] of patches) {
+    const x=u!*width,y=v!*height;
+    const grass=ctx.createRadialGradient(x,y,8,x,y,49);
+    grass.addColorStop(0,'#85894d8c');
+    grass.addColorStop(1,'#85894d00');
+    disc(ctx,x,y,49,grass);
+    for(let blade=0;blade<32;blade++) {
+      const angle=random()*TAU, scatter=Math.sqrt(random())*42;
+      const bx=x+Math.cos(angle)*scatter, by=y+Math.sin(angle)*scatter;
+      shape(ctx,[bx-4,by,bx-3,by-6,bx,by-2,bx+3,by-8,bx+4,by],blade%3?'#7b854e91':'#a0a05bba');
+    }
+  }
+  for (const [u,v] of [[.03,.05],[.062,.032],[.022,.32],[.032,.35],[.021,.66],[.968,.05],[.942,.032],[.972,.32],[.98,.66],[.968,.69],[.029,.932],[.06,.965],[.91,.956],[.954,.963],[.98,.928]] as const) {
+    shrub(ctx,u*width,v*height,.70+random()*.44,random);
+  }
+  for (const [u,v] of [[.05,.08],[.95,.08],[.05,.92],[.95,.92]] as const) {
+    const x=u*width,y=v*height;
     const right=x>width/2, bottom=y>height/2;
     ctx.save();
     ctx.translate(x,y);
@@ -166,7 +186,7 @@ function paintObstacle(ctx: Context, box: Obstacle) {
   ctx.restore();
 }
 
-function paintTank(ctx: Context, tank: Tank, own: boolean) {
+function paintTank(ctx: Context, tank: Tank, own: boolean, time: number) {
   const paint=PIGMENTS[tank.color]!;
   disc(ctx,tank.x+2,tank.y+5,25,'#61462c52');
   if (own) {
@@ -180,9 +200,13 @@ function paintTank(ctx: Context, tank: Tank, own: boolean) {
   ctx.translate(tank.x,tank.y);
   ctx.rotate(tank.angle);
   ctx.lineWidth=2;
+  const tread= tank.moving ? (time/34)%5 : 0;
   for (const y of [-17,9]) {
+    if (tank.moving) {
+      for (let i=0;i<3;i++) disc(ctx,-23-i*6,y+4+Math.sin(time/90-i)*3,3+i*1.3,'#f5d5a05c');
+    }
     rounded(ctx,-20,y,39,9,4,'#252a30');
-    for (let x=-15;x<17;x+=5) rounded(ctx,x,y+1,2,7,1,'#64616a');
+    for (let x=-17+tread;x<17;x+=5) rounded(ctx,x,y+1,2,7,1,'#64616a');
   }
   shape(ctx,[-19,-8,-12,-15,12,-15,20,-7,20,7,12,15,-12,15,-19,8],paint.dark,'#282930');
   shape(ctx,[-16,-7,-11,-12,11,-12,17,-7,17,7,11,12,-11,12,-16,7],paint.hue);
@@ -201,15 +225,16 @@ function paintTank(ctx: Context, tank: Tank, own: boolean) {
   }
 }
 
-function paintShell(ctx: Context, shell: Shell, time: number) {
+function paintShell(ctx: Context, shell: Shell, time: number, trail: number) {
   const direction=Math.atan2(shell.vy,shell.vx);
   ctx.save();
   ctx.translate(shell.x,shell.y);
   ctx.rotate(direction);
-  for (let i=0;i<7;i++) {
-    const offset=i*5.4+5;
+  for (let i=0;i<9;i++) {
+    const offset=i*5.2+6;
+    if (offset>trail) break;
     const wobble=Math.sin(time/145-i*.84+shell.id)*i*.55;
-    ctx.globalAlpha=(1-i/7)*.43;
+    ctx.globalAlpha=(1-i/9)*.44;
     disc(ctx,-offset,wobble,2.3+i*.78,i%2?'#fff3d2':'#e3d4be');
   }
   ctx.globalAlpha=1;
@@ -220,7 +245,7 @@ function paintShell(ctx: Context, shell: Shell, time: number) {
 }
 
 function paintEffect(ctx: Context, effect: Effect, age: number) {
-  const radius=effect.kind==='tank'?58:effect.kind==='wood'?39:25;
+  const radius=effect.kind==='tank'?65:effect.kind==='wood'?42:28;
   const progress=age/.70;
   const random=seeded(effect.id);
   ctx.save();
@@ -233,6 +258,14 @@ function paintEffect(ctx: Context, effect: Effect, age: number) {
       disc(ctx,5,0,4,'#fffde1');
     }
   } else {
+    if (progress<.27) {
+      const glow=ctx.createRadialGradient(0,0,0,0,0,radius*.58);
+      glow.addColorStop(0,'#ffffdf');
+      glow.addColorStop(.33,'#ffb355');
+      glow.addColorStop(1,'#ff762e00');
+      ctx.globalAlpha=1-progress/.27;
+      disc(ctx,0,0,radius*.58,glow);
+    }
     ctx.globalAlpha=Math.max(0,1-progress)*.75;
     ctx.strokeStyle='#ffedab';
     ctx.lineWidth=(1-progress)*6+1;
@@ -258,6 +291,7 @@ export function tanksRenderer(canvas: HTMLCanvasElement, frame: () => Frame | nu
   let frameId=0;
   let observedRound=0;
   const births=new Map<number,number>();
+  const shotOrigins=new Map<number,{x:number;y:number}>();
   const resize=()=>{
     const dpr=Math.min(devicePixelRatio||1,2);
     canvas.width=Math.round(canvas.clientWidth*dpr);
@@ -272,8 +306,10 @@ export function tanksRenderer(canvas: HTMLCanvasElement, frame: () => Frame | nu
     if (!sample || !ctx) return;
     const { state, previous, received, interval }=sample;
     const { width,height }=state;
-    const portrait=canvas.height>canvas.width;
-    const scale=Math.min(canvas.width/(portrait?height:width),canvas.height/(portrait?width:height));
+    const landscapeFit=Math.min(canvas.width/width,canvas.height/height);
+    const portraitFit=Math.min(canvas.width/height,canvas.height/width);
+    const portrait=portraitFit>landscapeFit;
+    const scale=Math.max(landscapeFit,portraitFit);
     const blend=Math.max(0,Math.min(1,(time-received)/interval));
     ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.save();
@@ -286,6 +322,7 @@ export function tanksRenderer(canvas: HTMLCanvasElement, frame: () => Frame | nu
     if (observedRound!==state.round) {
       observedRound=state.round;
       births.clear();
+      shotOrigins.clear();
     }
     const presentEffects=new Set(state.effects.map(effect=>effect.id));
     for (const id of births.keys()) if (!presentEffects.has(id)) births.delete(id);
@@ -294,11 +331,16 @@ export function tanksRenderer(canvas: HTMLCanvasElement, frame: () => Frame | nu
       if (!tank.alive) continue;
       const old=previous?.round===state.round ? previous.players.find(item=>item.id===tank.id && item.alive) : undefined;
       const delta=old ? Math.atan2(Math.sin(tank.angle-old.angle),Math.cos(tank.angle-old.angle)) : 0;
-      paintTank(ctx,old?{...tank,x:old.x+(tank.x-old.x)*blend,y:old.y+(tank.y-old.y)*blend,angle:old.angle+delta*blend}:tank,tank.id===userId);
+      paintTank(ctx,old?{...tank,x:old.x+(tank.x-old.x)*blend,y:old.y+(tank.y-old.y)*blend,angle:old.angle+delta*blend}:tank,tank.id===userId,time);
     }
+    const liveShots=new Set(state.projectiles.map(shell=>shell.id));
+    for (const id of shotOrigins.keys()) if (!liveShots.has(id)) shotOrigins.delete(id);
     for (const shell of state.projectiles) {
       const old=previous?.projectiles.find(item=>item.id===shell.id);
-      paintShell(ctx,old?{...shell,x:old.x+(shell.x-old.x)*blend,y:old.y+(shell.y-old.y)*blend}:shell,time);
+      const display=old?{...shell,x:old.x+(shell.x-old.x)*blend,y:old.y+(shell.y-old.y)*blend}:shell;
+      const origin=shotOrigins.get(shell.id)??shell;
+      shotOrigins.set(shell.id,origin);
+      paintShell(ctx,display,time,Math.hypot(display.x-origin.x,display.y-origin.y));
     }
     for (const effect of state.effects) {
       if (!births.has(effect.id)) births.set(effect.id,time);
