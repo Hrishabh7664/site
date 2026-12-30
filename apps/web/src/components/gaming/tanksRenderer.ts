@@ -284,7 +284,7 @@ function paintEffect(ctx: Context, effect: Effect, age: number) {
   ctx.restore();
 }
 
-export function tanksRenderer(canvas: HTMLCanvasElement, frame: () => Frame | null, userId: string) {
+export function tanksRenderer(canvas: HTMLCanvasElement, playfield: HTMLElement, frame: () => Frame | null, userId: string) {
   const ctx=canvas.getContext('2d');
   if (!ctx) return () => {};
   let floor: HTMLCanvasElement | null=null;
@@ -292,28 +292,33 @@ export function tanksRenderer(canvas: HTMLCanvasElement, frame: () => Frame | nu
   let observedRound=0;
   const births=new Map<number,number>();
   const shotOrigins=new Map<number,{x:number;y:number}>();
+  let field={x:0,y:0,width:0,height:0};
   const resize=()=>{
     const dpr=Math.min(devicePixelRatio||1,2);
-    canvas.width=Math.round(canvas.clientWidth*dpr);
-    canvas.height=Math.round(canvas.clientHeight*dpr);
+    const surface=canvas.getBoundingClientRect(), area=playfield.getBoundingClientRect();
+    const width=Math.round(surface.width*dpr), height=Math.round(surface.height*dpr);
+    if (canvas.width!==width) canvas.width=width;
+    if (canvas.height!==height) canvas.height=height;
+    field={x:(area.x-surface.x)*dpr,y:(area.y-surface.y)*dpr,width:area.width*dpr,height:area.height*dpr};
   };
   const observer=new ResizeObserver(resize);
   observer.observe(canvas);
+  observer.observe(playfield);
   resize();
   function render(time: number) {
     frameId=requestAnimationFrame(render);
     const sample=frame();
-    if (!sample || !ctx) return;
+    if (!sample || !ctx || field.width<=0 || field.height<=0) return;
     const { state, previous, received, interval }=sample;
     const { width,height }=state;
-    const landscapeFit=Math.min(canvas.width/width,canvas.height/height);
-    const portraitFit=Math.min(canvas.width/height,canvas.height/width);
+    const landscapeFit=Math.min(field.width/width,field.height/height);
+    const portraitFit=Math.min(field.width/height,field.height/width);
     const portrait=portraitFit>landscapeFit;
     const scale=Math.max(landscapeFit,portraitFit);
     const blend=Math.max(0,Math.min(1,(time-received)/interval));
     ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.save();
-    ctx.translate(canvas.width/2,canvas.height/2);
+    ctx.translate(field.x+field.width/2,field.y+field.height/2);
     ctx.scale(scale,scale);
     if (portrait) ctx.rotate(Math.PI/2);
     ctx.translate(-width/2,-height/2);

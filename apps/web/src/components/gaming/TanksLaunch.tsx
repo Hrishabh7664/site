@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { io, type Socket } from 'socket.io-client';
-import { ArrowLeft, Crosshair, Radio } from 'lucide-react';
+import { ArrowLeft, Maximize, Minimize, Radio } from 'lucide-react';
 import { backendBase, tokenKey } from '../../services/api';
 import type { Handoff } from '../../services/types';
 import { PIGMENTS, tanksRenderer, type Frame, type TanksSnapshot } from './tanksRenderer';
@@ -11,7 +11,9 @@ type Result = { status: string; players: Array<{ userId: string; score: number; 
 type Connection = 'Connecting' | 'Live' | 'Reconnecting' | 'Connection interrupted' | 'Session expired';
 
 export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Handoff; userId: string; onReturn: () => void }) {
+  const view=useRef<HTMLElement>(null);
   const canvas=useRef<HTMLCanvasElement>(null);
+  const playfield=useRef<HTMLDivElement>(null);
   const socket=useRef<Socket|null>(null);
   const frame=useRef<Frame|null>(null);
   const seq=useRef(0);
@@ -19,6 +21,8 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
   const [state,setState]=useState<TanksSnapshot|null>(null);
   const [connection,setConnection]=useState<Connection>('Connecting');
   const [result,setResult]=useState<Result|null>(null);
+  const [fullscreen,setFullscreen]=useState(false);
+  const [fullscreenError,setFullscreenError]=useState(false);
 
   function beginInput(source: number|'space') {
     const match=frame.current?.state;
@@ -82,8 +86,31 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
   },[handoff.sessionId,handoff.connection.socketPath,userId]);
 
   useEffect(()=>{
-    if (canvas.current) return tanksRenderer(canvas.current,()=>frame.current,userId);
+    if (canvas.current&&playfield.current) return tanksRenderer(canvas.current,playfield.current,()=>frame.current,userId);
   },[userId]);
+
+  useEffect(()=>{
+    const changed=()=>setFullscreen(document.fullscreenElement===view.current);
+    document.addEventListener('fullscreenchange',changed);
+    return ()=>document.removeEventListener('fullscreenchange',changed);
+  },[]);
+
+  async function toggleFullscreen() {
+    const element=view.current;
+    if (!element) return;
+    setFullscreenError(false);
+    try {
+      if (document.fullscreenElement===element) await document.exitFullscreen();
+      else await element.requestFullscreen();
+    } catch {
+      setFullscreenError(true);
+    }
+  }
+
+  function exitToArcade() {
+    if (document.fullscreenElement&&document.fullscreenElement===view.current) void document.exitFullscreen().catch(()=>{});
+    onReturn();
+  }
 
   useEffect(()=>{
     const keydown=(event: KeyboardEvent)=>{
@@ -124,43 +151,50 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
     state.phase==='intermission'?(state.roundWinner?name(state.roundWinner)+' wins the round':'Round drawn'):
     state.phase==='finished'?'Final score':!me?.alive?'Eliminated':null;
 
-  return createPortal(<main className="tank-game" aria-label="Campus Tanks">
-    <header className="tank-top">
-      <button className="tank-back" onClick={onReturn}><ArrowLeft size={17}/> Arcade</button>
-      <div className="tank-title"><h1>Campus Tanks</h1><span>{handoff.config.map} arena</span></div>
-      <span className="tank-connection" data-live={connection==='Live'}><Radio size={14}/> {connection}</span>
-    </header>
-    <div className="tank-hud" role="group" aria-label="Round scoreboard">
-      {(state?.players??[]).map(tank=><div className="tank-score" aria-label={name(tank.id)} key={tank.id}
-        data-eliminated={state?.phase==='playing'&&!tank.alive} style={{'--team':PIGMENTS[tank.color]?.light} as CSSProperties}>
-        <span className="tank-score-name"><i/>{name(tank.id)}{tank.id===userId&&<small>you</small>}</span>
-        <span className="tank-score-count" aria-label={tank.score+' round wins'}>{tank.score}</span>
-        <span className="tank-magazine" aria-label={tank.ammo+' ammo'}>{Array.from({length:state?.maxAmmo??3},(_,index)=><i key={index} data-loaded={index<tank.ammo}/>)}</span>
-      </div>)}
-    </div>
-    <section className="tank-stage">
-      <button type="button" className="tank-arena" aria-label="Fire or hold to drive" onContextMenu={event=>event.preventDefault()}
+  return createPortal(<main ref={view} className="tank-game" aria-label="Campus Tanks">
+    <button type="button" className="tank-arena" aria-label="Fire or hold to drive" onContextMenu={event=>event.preventDefault()}
         onPointerDown={event=>{
           if(event.isPrimary && event.button===0 && beginInput(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerUp={event=>releaseInput(event.pointerId)} onPointerCancel={event=>releaseInput(event.pointerId)}
         onLostPointerCapture={event=>releaseInput(event.pointerId)} onBlur={()=>releaseInput()}
         onClick={event=>{if(event.detail===0&&beginInput('space')) releaseInput('space');}}>
-        <canvas ref={canvas} aria-label="Campus Tanks arena"/>
-      </button>
-      {message&&!result&&<div className="tank-toast" role="status">{message}</div>}
-      {result&&<div className="tank-finish" role="region" aria-label="Match result">
-        <div>
-          <h2>{cancelled?'Match ended':winner?name(winner.userId)+' wins':'Draw'}</h2>
-          {!cancelled&&rank&&<p>Rank {rank.rank} · {rank.score} {rank.score===1?'round win':'round wins'}</p>}
-          <button className="tank-back" onClick={onReturn}>Return to Arcade</button>
+      <canvas ref={canvas} aria-label="Campus Tanks arena"/>
+    </button>
+    <div className="tank-overlays">
+      <header className="tank-top">
+        <button className="tank-control" aria-label="Exit to Arcade" onClick={exitToArcade}><ArrowLeft size={17}/> <span>Arcade</span></button>
+        <div className="tank-round" title={handoff.config.map+' arena'}>
+          {message||fullscreenError?<span role="status">{fullscreenError?'Fullscreen unavailable':message}</span>:<>
+            <span>Round {state?.round??1}/{state?.totalRounds??3}</span>
+            <span className="tank-timer" aria-label="Round timer">{state?.seconds}s</span>
+          </>}
         </div>
-      </div>}
-    </section>
-    <footer className="tank-bottom">
-      <span>Round {state?.round??1} / {state?.totalRounds??3}</span>
-      <span><Crosshair size={16}/> Press to fire · Hold to drive</span>
-      <span className="tank-timer" aria-label="Round timer">{state?.phase==='playing'?state.seconds+'s':'—'}</span>
-    </footer>
+        <div className="tank-window">
+          <span className="tank-connection" data-live={connection==='Live'} title={connection} aria-label={connection}><Radio size={15}/></span>
+          {document.fullscreenEnabled&&<button className="tank-control" onClick={()=>void toggleFullscreen()}
+            aria-label={fullscreen?'Exit fullscreen':'Enter fullscreen'} title={fullscreen?'Exit fullscreen':'Enter fullscreen'}>
+            {fullscreen?<Minimize size={17}/>:<Maximize size={17}/>}
+          </button>}
+        </div>
+      </header>
+      <div className="tank-playfield" ref={playfield}/>
+      <div className="tank-hud" role="group" aria-label="Round scoreboard" style={{'--player-count':state?.players.length??0} as CSSProperties}>
+        {(state?.players??[]).map(tank=><div className="tank-score" aria-label={name(tank.id)} title={name(tank.id)} key={tank.id}
+          data-eliminated={state?.phase==='playing'&&!tank.alive} data-own={tank.id===userId}
+          style={{'--team':PIGMENTS[tank.color]?.light} as CSSProperties}>
+          <span className="tank-score-name"><i/><span>{name(tank.id)}</span></span>
+          <span className="tank-score-count" aria-label={tank.score+' round wins'}>{tank.score}</span>
+          <span className="tank-magazine" aria-label={tank.ammo+' ammo'}>{Array.from({length:state?.maxAmmo??3},(_,index)=><i key={index} data-loaded={index<tank.ammo}/>)}</span>
+        </div>)}
+      </div>
+    </div>
+    {result&&<div className="tank-finish" role="region" aria-label="Match result">
+      <div>
+        <h2>{cancelled?'Match ended':winner?name(winner.userId)+' wins':'Draw'}</h2>
+        {!cancelled&&rank&&<p>Rank {rank.rank} · {rank.score} {rank.score===1?'round win':'round wins'}</p>}
+        <button className="tank-control" onClick={exitToArcade}>Return to Arcade</button>
+      </div>
+    </div>}
   </main>,document.body);
 }

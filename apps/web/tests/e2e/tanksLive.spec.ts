@@ -50,6 +50,24 @@ function observeTanks(page: Page) {
 }
 const fire=(page: Page)=>page.getByRole('button',{name:'Fire or hold to drive'});
 
+async function expectArenaLayout(page: Page) {
+  await expect(page.locator('#root')).toBeHidden();
+  await expect(page.getByRole('button',{name:'Exit to Arcade'})).toBeInViewport({ratio:1});
+  await expect.poll(()=>page.evaluate(()=>{
+    const canvas=document.querySelector<HTMLCanvasElement>('.tank-arena canvas')!;
+    const surface=canvas.getBoundingClientRect(), field=document.querySelector('.tank-playfield')!.getBoundingClientRect();
+    const top=document.querySelector('.tank-top')!.getBoundingClientRect(), scores=document.querySelector('.tank-hud')!.getBoundingClientRect();
+    const projection=canvas.dataset.mapProjection?.split(',').map(Number);
+    if (!projection) return false;
+    const [left,upper,right,bottom,scaleX,scaleY]=projection;
+    const avoids=(hud:DOMRect)=>right<=hud.left+1||left>=hud.right-1||bottom<=hud.top+1||upper>=hud.bottom-1;
+    return surface.x===0&&surface.y===0&&Math.abs(surface.width-innerWidth)<1&&Math.abs(surface.height-innerHeight)<1&&
+      field.width>0&&field.height>0&&left>=field.left-1&&upper>=field.top-1&&avoids(top)&&avoids(scores)&&
+      right<=field.right+1&&bottom<=field.bottom+1&&Math.abs(scaleX-scaleY)<.0001&&
+      (Math.abs(right-left-field.width)<1||Math.abs(bottom-upper-field.height)<1);
+  })).toBe(true);
+}
+
 test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile taps, round resets and empty cleanup',async({browser,baseURL,request},info)=>{
   test.skip(info.project.name!=='desktop','This test opens its own desktop and mobile contexts');
   test.setTimeout(140000);
@@ -61,6 +79,21 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     context.setDefaultNavigationTimeout(12000);
     const page=await context.newPage();
     const frames=observeTanks(page);
+    await page.addInitScript(()=>{
+      const original=CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage=function(this:CanvasRenderingContext2D,image:CanvasImageSource,...args:number[]) {
+        if(image instanceof HTMLCanvasElement&&image.width===1100&&image.height===800&&this.canvas.closest('.tank-arena')){
+          const matrix=this.getTransform(), bounds=this.canvas.getBoundingClientRect();
+          const points=[[0,0],[image.width,0],[0,image.height],[image.width,image.height]]
+            .map(([x,y])=>matrix.transformPoint(new DOMPoint(x,y)));
+          const xs=points.map(point=>bounds.x+point.x*bounds.width/this.canvas.width);
+          const ys=points.map(point=>bounds.y+point.y*bounds.height/this.canvas.height);
+          this.canvas.dataset.mapProjection=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys),
+            Math.hypot(matrix.a,matrix.b),Math.hypot(matrix.c,matrix.d)].join(',');
+        }
+        Reflect.apply(original,this,[image,...args]);
+      };
+    });
     await page.addInitScript(token=>localStorage.setItem('campus_session_token',token),account.token);
     await page.goto('/gaming');
     return { ...account, context, page, frames };
@@ -148,10 +181,20 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     expect(fullHost.frames.latest()).toMatchObject({width:1100,height:800});
     expect(fullHost.frames.latest()?.players.map(tank=>tank.id)).toEqual(eight.map(player=>player.user.id));
 
-    const score=fullGuests[0].page.getByRole('group',{name:'Round scoreboard'});
-    await expect(score.locator('.tank-score')).toHaveCount(8);
-    const hud=await score.boundingBox(), arena=await fire(fullGuests[0].page).boundingBox();
-    expect(hud!.y+hud!.height).toBeLessThan(arena!.y);
+    const desktop=fullHost.page, phone=fullGuests[0].page;
+    for(const client of [desktop,phone]) {
+      await expect(client.getByRole('group',{name:'Round scoreboard'}).locator('.tank-score')).toHaveCount(8);
+      await expectArenaLayout(client);
+    }
+    await phone.setViewportSize({width:844,height:390});
+    await expectArenaLayout(phone);
+    await phone.setViewportSize({width:390,height:720});
+    await expectArenaLayout(phone);
+    await desktop.getByRole('button',{name:'Enter fullscreen'}).click();
+    await expect.poll(()=>desktop.evaluate(()=>document.fullscreenElement?.classList.contains('tank-game'))).toBe(true);
+    await expectArenaLayout(desktop);
+    await desktop.getByRole('button',{name:'Exit fullscreen'}).click();
+    await expect.poll(()=>desktop.evaluate(()=>document.fullscreenElement===null)).toBe(true);
 
     const tapper=otherGuest, observer=otherHost;
     const grab=(watch:typeof red, player:typeof red)=>watch.frames.latest()?.players.find(tank=>tank.id===player.user.id);
@@ -229,6 +272,8 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     await expect(red.page.getByRole('region',{name:'Match result'})).toContainText(red.user.visibleName+' wins');
     const history=await (await call(red,'/matches')).json();
     expect(history.matches[0]).toMatchObject({gameId:'tankwars',status:'completed',score:3,winner:true});
+    await red.page.getByRole('button',{name:'Return to Arcade'}).click();
+    await expect(red.page.locator('#root')).toBeVisible();
   } finally {
     await Promise.all(sessions.map(player=>player.context.close()));
   }
