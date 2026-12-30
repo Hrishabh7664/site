@@ -1,6 +1,6 @@
 ﻿type Body = { x: number; y: number; vx: number; vy: number; inverseMass: number };
 export type DiscBody = Body & { radius: number };
-export type BoxBody = Body & { width: number; height: number };
+export type BoxBody = Body & { width: number; height: number; drag?: number };
 type Contact = { nx: number; ny: number; depth: number };
 
 const TANK_ACCELERATION = 1250;
@@ -90,19 +90,22 @@ function boxes(a: BoxBody,b: BoxBody):Contact|undefined {
 
 export function advanceBodies<Tank extends DiscBody>(
   tanks: readonly Tank[], cover: readonly BoxBody[], arena:{width:number;height:number},
-  dt:number, driveAngle:(tank:Tank)=>number|null, driveSpeed:number
+  dt:number, driveAngle:(tank:Tank)=>number|null, driveSpeed:number|((tank:Tank)=>number)
 ) {
   const movable=cover.filter(box=>box.inverseMass>0);
   const bodies=[...tanks,...movable];
   for(const tank of tanks){
     const angle=driveAngle(tank);
     if(angle===null) drive(tank,0,0,TANK_BRAKING*dt);
-    else drive(tank,Math.cos(angle)*driveSpeed,Math.sin(angle)*driveSpeed,TANK_ACCELERATION*dt);
+    else {
+      const speed=typeof driveSpeed==='number'?driveSpeed:driveSpeed(tank);
+      drive(tank,Math.cos(angle)*speed,Math.sin(angle)*speed,TANK_ACCELERATION*dt);
+    }
   }
   for(const box of movable) {
     const speed=Math.hypot(box.vx,box.vy);
     if(!speed) continue;
-    const ratio=Math.max(0,Math.min(speed,MAX_COVER_SPEED)-FREESTANDING_DRAG*dt)/speed;
+    const ratio=Math.max(0,Math.min(speed,MAX_COVER_SPEED)-(box.drag??FREESTANDING_DRAG)*dt)/speed;
     box.vx*=ratio;
     box.vy*=ratio;
   }

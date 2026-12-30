@@ -6,6 +6,67 @@ const mailpit=process.env.TEST_MAILPIT_BASE;
 test.skip(process.env.TEST_TANKS_LIVE!=='1'||!mailpit,'Requires a separate Guild stack using Mailpit');
 test.use({trace:'off',screenshot:'off',video:'off'});
 
+test('Scrapyard and Iron Titan synchronize across authenticated desktop and mobile matches',async({browser,baseURL,request},info)=>{
+  test.skip(info.project.name!=='desktop','This test opens its own desktop and mobile contexts');
+  test.setTimeout(65000);
+  const sessions=await Promise.all(Array.from({length:4},async(_,index)=>{
+    const user=await account(request), mobile=index%2===1;
+    const context=await browser.newContext({baseURL,viewport:mobile?{width:390,height:720}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile});
+    const page=await context.newPage();
+    const frames=observeTanks(page);
+    await page.addInitScript(token=>localStorage.setItem('campus_session_token',token),user.token);
+    await page.goto('/gaming');
+    return {context,page,frames};
+  }));
+  try {
+    await Promise.all(['Scrapyard','Iron Titan'].map(async(map,index)=>{
+      const [host,guest]=sessions.slice(index*2,index*2+2);
+      const game=host.page.getByRole('article').filter({has:host.page.getByRole('heading',{name:'CAMPUS TANKS',exact:true})});
+      await game.getByRole('button',{name:'CREATE',exact:true}).click();
+      const picker=host.page.locator('select[name="map"]');
+      await expect(picker.locator('option')).toHaveText(['Random','Dust','Scrapyard','Labyrinth','Iron Titan']);
+      await picker.selectOption(map);
+      await host.page.getByText('PRIVATE',{exact:true}).click();
+      await host.page.getByRole('button',{name:/^create room$/i}).click();
+      const code=await ready(host.page).locator('.code-box strong').innerText();
+      await expect(ready(host.page)).toContainText(map);
+      await guest.page.getByRole('button',{name:/join by code/i}).click();
+      await guest.page.getByLabel(/6-character room code/i).fill(code);
+      await guest.page.getByRole('button',{name:/^join room$/i}).click();
+      await expect(ready(guest.page)).toContainText(map);
+      await ready(guest.page).getByRole('button',{name:"I'm ready"}).click();
+      await ready(host.page).getByRole('button',{name:'Start match',exact:true}).click();
+      for(const client of [host,guest]) {
+        await expect(fire(client.page)).toBeInViewport({ratio:.99});
+        await expect.poll(()=>client.frames.latest()?.phase).toBe('playing');
+        expect(client.frames.latest()?.map).toBe(map);
+      }
+      if(map==='Scrapyard') {
+        const barrels=(client:typeof host)=>client.frames.latest()?.obstacles.filter(item=>item.kind==='barrel');
+        expect(barrels(host)?.length).toBeGreaterThan(8);
+        expect(barrels(guest)).toEqual(barrels(host));
+        await fire(guest.page).tap();
+        await expect.poll(()=>host.frames.shots(1)).toBe(1);
+        expect(host.frames.latest()?.boss).toBeUndefined();
+      } else {
+        const initial=host.frames.latest()!.boss!;
+        expect(initial).toMatchObject({hp:5,maxHp:5});
+        expect(guest.frames.latest()?.boss?.hp).toBe(5);
+        await expect.poll(()=>{
+          const current=guest.frames.latest()!.boss!;
+          return Math.hypot(current.x-initial.x,current.y-initial.y);
+        },{timeout:3500}).toBeGreaterThan(20);
+        await expect.poll(()=>guest.frames.shots(8),{timeout:13000}).toBeGreaterThan(0);
+        await expect.poll(()=>host.frames.shots(8)).toBeGreaterThan(0);
+        const point=host.frames.latest()!.boss!, other=guest.frames.latest()!.boss!;
+        expect(Math.hypot(point.x-other.x,point.y-other.y)).toBeLessThan(22);
+      }
+    }));
+  } finally {
+    await Promise.all(sessions.map(session=>session.context.close()));
+  }
+});
+
 async function account(request: APIRequestContext) {
   const email='tank.test'+randomBytes(5).toString('hex')+'_it_2025@tsdcem.ac.in';
   const password=randomBytes(20).toString('hex');
@@ -157,15 +218,15 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
   try {
     const base={gameId:'tankwars',map:'Dust',mode:'ffa',visibility:'public'};
     for(const maxPlayers of [1,9]) expect((await call(red,'/rooms',{...base,maxPlayers})).status()).toBe(400);
-    const [dust,bunker,full]=await Promise.all([create(red,'Dust',2),create(otherHost,'Bunker',4),create(fullHost,'Dust',8)]);
+    const [dust,labyrinth,full]=await Promise.all([create(red,'Dust',2),create(otherHost,'Labyrinth',4),create(fullHost,'Dust',8)]);
     const listings=await (await call(blue,'/rooms?gameId=tankwars')).json();
     expect(listings.rooms).toContainEqual(expect.objectContaining({code:dust,maxPlayers:2}));
-    expect(listings.rooms).not.toContainEqual(expect.objectContaining({code:bunker}));
+    expect(listings.rooms).not.toContainEqual(expect.objectContaining({code:labyrinth}));
     await expect(ready(red.page).getByRole('button',{name:'Waiting for players',exact:true})).toBeDisabled();
     expect((await call(red,'/rooms/'+dust+'/start',{})).status()).toBe(409);
     await join(blue.page,dust);
     await Promise.all([joinFour(),joinEight()]);
-    async function joinFour(){for(const player of four.slice(1)) await join(player.page,bunker);}
+    async function joinFour(){for(const player of four.slice(1)) await join(player.page,labyrinth);}
     async function joinEight(){for(const player of fullGuests) await join(player.page,full);}
     await Promise.all([blue,...four.slice(1),...fullGuests].map(player=>ready(player.page).getByRole('button',{name:"I'm ready"}).click()));
     await Promise.all([red,otherHost,fullHost].map(player=>ready(player.page).getByRole('button',{name:'Start match',exact:true}).click()));
@@ -174,7 +235,7 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     await expect.poll(()=>red.frames.latest()?.phase).toBe('playing');
     expect(otherGuest.frames.latest()?.players.map(tank=>tank.color)).toEqual([0,1,2,3]);
     expect(red.frames.latest()?.players.map(tank=>tank.id)).toEqual([red.user.id,blue.user.id]);
-    expect(otherGuest.frames.latest()?.map).toBe('Bunker');
+    expect(otherGuest.frames.latest()?.map).toBe('Labyrinth');
     expect(red.frames.latest()?.map).toBe('Dust');
     await expect.poll(()=>fullHost.frames.latest()?.phase).toBe('playing');
     expect(fullHost.frames.latest()?.players.map(tank=>tank.color)).toEqual([0,1,2,3,4,5,6,7]);
@@ -211,7 +272,9 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     const touch=await tapper.context.newCDPSession(tapper.page);
     const touchArea=(await fire(tapper.page).boundingBox())!;
     const touchPoint={x:touchArea.x+touchArea.width/2,y:touchArea.y+touchArea.height/2};
+    await expect.poll(()=>grab(observer,tapper)?.ammo).toBe(3);
     await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[touchPoint]});
+    await expect.poll(()=>observer.frames.shots(before.color)).toBe(2);
     await expect.poll(()=>grab(observer,tapper)?.moving,{intervals:[20,50]}).toBe(true);
     latencies.push(observer.frames.observedPress()!-tapper.frames.sentPress()!);
     const driving=grab(observer,tapper)!, distance=(a:typeof driving,b:typeof driving)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -252,6 +315,7 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     const box=(await fire(fullHost.page).boundingBox())!;
     await fullHost.page.mouse.move(box.x+box.width/2,box.y+box.height/2);
     await fullHost.page.mouse.down();
+    await expect.poll(()=>watchFull.frames.shots(0)).toBe(1);
     await expect.poll(()=>grab(watchFull,fullHost)?.moving).toBe(true);
     latencies.push(watchFull.frames.observedPress()!-fullHost.frames.sentPress()!);
     const remote=grab(watchFull,fullHost)!, local=grab(fullHost,fullHost)!;
@@ -260,7 +324,9 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     await expect.poll(()=>grab(watchFull,fullHost)?.pressed).toBe(false);
     await fullHost.page.mouse.up();
 
+    await expect.poll(()=>grab(watchFull,fullHost)?.ammo).toBe(3);
     await fullHost.page.keyboard.down('Space');
+    await expect.poll(()=>watchFull.frames.shots(0)).toBe(2);
     await expect.poll(()=>grab(watchFull,fullHost)?.moving).toBe(true);
     latencies.push(watchFull.frames.observedPress()!-fullHost.frames.sentPress()!);
     await fullHost.page.keyboard.up('Space');
@@ -278,7 +344,7 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     expect(red.frames.latest()?.players.every(tank=>tank.ammo===3)).toBe(true);
     const emptyAt=performance.now();
     await Promise.all([...four,...fullGuests].map(player=>player.context.close()));
-    for(const [host,code] of [[otherHost,bunker],[fullHost,full]] as const) {
+    for(const [host,code] of [[otherHost,labyrinth],[fullHost,full]] as const) {
       await expect.poll(async()=>(await call(host,'/rooms/code/'+code)).status(),{timeout:4600,intervals:[100,200]}).toBe(404);
       await expect.poll(async()=>{
         const history=await (await call(host,'/matches')).json();

@@ -146,6 +146,7 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
   const winner=result?.players.find(player=>player.winner);
   const cancelled=result&&result.status!=='completed';
   const rank=result?.players.find(player=>player.userId===userId);
+  const describeScore=(score:number)=>score+' '+(handoff.config.map==='Iron Titan'?(score===1?'point':'points'):(score===1?'round win':'round wins'));
   const message=state?.phase==='waiting'||!state?'Waiting for tanks':
     state.phase==='countdown'?String(state.seconds):
     state.phase==='intermission'?(state.roundWinner?name(state.roundWinner)+' wins the round':'Round drawn'):
@@ -184,7 +185,7 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
           data-eliminated={state?.phase==='playing'&&!tank.alive} data-own={tank.id===userId}
           style={{'--team':PIGMENTS[tank.color]?.light} as CSSProperties}>
           <span className="tank-score-name"><i/><span>{name(tank.id)}</span></span>
-          <span className="tank-score-count" aria-label={tank.score+' round wins'}>{tank.score}</span>
+          <span className="tank-score-count" aria-label={describeScore(tank.score)}>{tank.score}</span>
           <span className="tank-magazine" aria-label={tank.ammo+' ammo'}>{Array.from({length:state?.maxAmmo??3},(_,index)=><i key={index} data-loaded={index<tank.ammo}/>)}</span>
         </div>)}
       </div>
@@ -192,7 +193,7 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
     {result&&<div className="tank-finish" role="region" aria-label="Match result">
       <div>
         <h2>{cancelled?'Match ended':winner?name(winner.userId)+' wins':'Draw'}</h2>
-        {!cancelled&&rank&&<p>Rank {rank.rank} · {rank.score} {rank.score===1?'round win':'round wins'}</p>}
+        {!cancelled&&rank&&<p>Rank {rank.rank} · {describeScore(rank.score)}</p>}
         <button className="tank-control" onClick={exitToArcade}>Return to Arcade</button>
       </div>
     </div>}

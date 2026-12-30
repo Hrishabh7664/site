@@ -1,11 +1,13 @@
 export type Tank = { id: string; color: number; x: number; y: number; angle: number; alive: boolean; score: number; ammo: number; pressed: boolean; moving: boolean; online: boolean };
 type Shell = { id: number; x: number; y: number; vx: number; vy: number; color: number };
 type Effect = { id: number; x: number; y: number; kind: 'fire' | 'impact' | 'wood' | 'tank'; color: number; angle?: number };
-type Obstacle = { id: number; x: number; y: number; width: number; height: number; kind: 'wood' | 'steel'; hp: number };
+type Obstacle = { id: number; x: number; y: number; width: number; height: number; kind: 'wood' | 'steel' | 'barrel'; hp: number };
+type Titan = { x:number; y:number; angle:number; hp:number; maxHp:number; warning:'shot'|'burst'|null };
 export type TanksSnapshot = {
   gameId: 'tankwars'; width: number; height: number; map: string; round: number; totalRounds: number; maxAmmo: number;
   phase: 'waiting' | 'countdown' | 'playing' | 'intermission' | 'finished'; seconds: number; roundWinner: string | null;
   players: Tank[]; obstacles: Obstacle[]; projectiles: Shell[]; effects: Effect[];
+  boss?: Titan;
 };
 export type Frame = { state: TanksSnapshot; previous: TanksSnapshot | null; received: number; interval: number };
 type Context = CanvasRenderingContext2D;
@@ -19,6 +21,7 @@ export const PIGMENTS = [
   { hue: '#48c4b8', light: '#9ceee2', dark: '#297a74' },
   { hue: '#fa974e', light: '#ffc294', dark: '#a6532f' },
   { hue: '#db78a9', light: '#ffc1df', dark: '#963f71' },
+  { hue: '#db8546', light: '#ffd478', dark: '#5c3c37' },
 ];
 
 function shape(ctx: Context, points: number[], fill: string, stroke?: string) {
@@ -78,12 +81,19 @@ function makeFloor(state: TanksSnapshot) {
   floor.width=width;
   floor.height=height;
   const ctx=floor.getContext('2d')!;
-  const bunker=state.map==='Bunker';
-  const random=seeded(bunker?82:51);
+  const themes = {
+    Dust: {seed:51, sand:['#efd29c','#d4ae75','#bc8c5c'], patches:[[.25,.26],[.75,.74],[.33,.16],[.67,.84],[.47,.48],[.53,.52]]},
+    Bunker: {seed:82, sand:['#ddad79','#c89064','#ad7158'], patches:[[.24,.16],[.72,.83],[.65,.19],[.35,.81]]},
+    Scrapyard: {seed:231, sand:['#e5be92','#bc8c6b','#9d6653'], patches:[[.15,.22],[.85,.78],[.42,.73],[.58,.27]]},
+    Labyrinth: {seed:451, sand:['#d5cfb0','#b8aa87','#8b8478'], patches:[[.35,.16],[.65,.84],[.22,.6],[.78,.4]]},
+    'Iron Titan': {seed:139, sand:['#ded09a','#b9a779','#928657'], patches:[[.24,.35],[.76,.65],[.37,.52],[.63,.48],[.45,.2],[.55,.8],[.66,.29],[.34,.71]]},
+  };
+  const theme=themes[state.map as keyof typeof themes]??themes.Dust;
+  const random=seeded(theme.seed);
   const sand=ctx.createLinearGradient(0,0,width,height);
-  sand.addColorStop(0,bunker?'#ddad79':'#efd29c');
-  sand.addColorStop(.5,bunker?'#c89064':'#d4ae75');
-  sand.addColorStop(1,bunker?'#ad7158':'#bc8c5c');
+  sand.addColorStop(0,theme.sand[0]!);
+  sand.addColorStop(.5,theme.sand[1]!);
+  sand.addColorStop(1,theme.sand[2]!);
   ctx.fillStyle=sand;
   ctx.fillRect(0,0,width,height);
   for (let i=0;i<170;i++) {
@@ -115,8 +125,7 @@ function makeFloor(state: TanksSnapshot) {
   ctx.lineWidth=2;
   ctx.strokeStyle='#ffe8ac9c';
   ctx.strokeRect(12,12,width-24,height-24);
-  const patches = bunker ? [[.24,.16],[.72,.83],[.65,.19],[.35,.81]] : [[.25,.26],[.75,.74],[.33,.16],[.67,.84],[.47,.48],[.53,.52]];
-  for (const [u,v] of patches) {
+  for (const [u,v] of theme.patches) {
     const x=u!*width,y=v!*height;
     const grass=ctx.createRadialGradient(x,y,8,x,y,49);
     grass.addColorStop(0,'#85894d8c');
@@ -127,6 +136,26 @@ function makeFloor(state: TanksSnapshot) {
       const bx=x+Math.cos(angle)*scatter, by=y+Math.sin(angle)*scatter;
       shape(ctx,[bx-4,by,bx-3,by-6,bx,by-2,bx+3,by-8,bx+4,by],blade%3?'#7b854e91':'#a0a05bba');
     }
+  }
+  if(state.map==='Labyrinth') {
+    ctx.lineWidth=1;
+    ctx.strokeStyle='#53504828';
+    for(let x=26;x<width-50;x+=48) for(let y=26;y<height-50;y+=48) ctx.strokeRect(x,y,43,43);
+  }
+  if(state.map==='Scrapyard') {
+    for(let i=0;i<23;i++) {
+      const x=60+random()*(width-120),y=60+random()*(height-120);
+      ctx.save();ctx.translate(x,y);ctx.rotate(random()*TAU);
+      for(let j=0;j<6;j++) rounded(ctx,j*6,-5,4,10,1,'#593f3335');
+      ctx.restore();
+    }
+  }
+  if(state.map==='Iron Titan') {
+    ctx.setLineDash([13,15]);
+    ctx.strokeStyle='#54463169';
+    ctx.lineWidth=4;
+    ctx.beginPath();ctx.arc(width/2,height/2,76,0,TAU);ctx.stroke();
+    ctx.setLineDash([]);
   }
   for (const [u,v] of [[.03,.05],[.062,.032],[.022,.32],[.032,.35],[.021,.66],[.968,.05],[.942,.032],[.972,.32],[.98,.66],[.968,.69],[.029,.932],[.06,.965],[.91,.956],[.954,.963],[.98,.928]] as const) {
     shrub(ctx,u*width,v*height,.70+random()*.44,random);
@@ -170,6 +199,16 @@ function paintObstacle(ctx: Context, box: Obstacle) {
     for(let n=13;n<length-20;n+=16) shape(ctx,[n,breadth-10,n+8,breadth-10,n+15,breadth-20,n+7,breadth-20],'#343744');
     ctx.restore();
     for (const bx of [9,w-9]) for (const by of [9,h-10]) disc(ctx,bx,by,2.5,'#41454b');
+  } else if (box.kind==='barrel') {
+    rounded(ctx,1,1,w-2,h-2,11,'#584032');
+    rounded(ctx,4,3,w-8,h-7,9,'#a0563d');
+    rounded(ctx,9,6,w-18,h-13,6,'#d5764a');
+    for(const band of [9,h-15]) {
+      rounded(ctx,3,band,w-6,5,2,'#373b41');
+      rounded(ctx,7,band,w-14,1,1,'#a9a398');
+    }
+    disc(ctx,w*.64,h*.49,4,'#6f3f31');
+    disc(ctx,w*.64,h*.49,2,'#efb174');
   } else {
     rounded(ctx,0,0,w,h,5,'#613724');
     rounded(ctx,3,3,w-6,h-7,4,box.hp===2?'#bb7243':'#a35a36');
@@ -241,6 +280,48 @@ function paintShell(ctx: Context, shell: Shell, time: number, trail: number) {
   const paint=PIGMENTS[shell.color]!;
   shape(ctx,[-9,-3,3,-4,7,0,3,4,-9,3],paint.light,'#61372b');
   disc(ctx,3,0,2.6,'#fff6d0');
+  ctx.restore();
+}
+
+function paintTitan(ctx:Context,titan:Titan,time:number,moving:boolean,portrait:boolean) {
+  const {x,y,angle,hp,maxHp,warning}=titan;
+  disc(ctx,x+4,y+7,36,'#39272758');
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.rotate(angle);
+  if(warning) {
+    ctx.save();
+    ctx.globalAlpha=.45+.27*Math.sin(time/65);
+    for(let index=0;index<(warning==='burst'?6:1);index++) {
+      shape(ctx,[38,-4,95,-1,109,0,95,1,38,4],'#fff18b');
+      ctx.rotate(TAU/6);
+    }
+    ctx.restore();
+  }
+  for(const tread of [-27,14]) {
+    rounded(ctx,-31,tread,61,13,5,'#22232b');
+    for(let j=-26+(moving?time/28%6:0);j<26;j+=6) rounded(ctx,j,tread+2,3,9,1,'#68616a');
+  }
+  ctx.lineWidth=2;
+  shape(ctx,[-30,-12,-21,-24,15,-24,29,-14,28,14,15,24,-21,24,-30,12],'#563f43','#25282e');
+  shape(ctx,[-26,-8,-17,-19,14,-20,24,-11,24,10,13,18,-18,18,-26,9],'#a96a4f');
+  shape(ctx,[-24,-9,-17,-19,13,-20,22,-13,11,-13,-20,-11],'#e2ad76');
+  for(const side of [-15,15]) {
+    rounded(ctx,-21,side-2,35,4,2,'#383741');
+    disc(ctx,15,side,2,'#ffc67a');
+  }
+  rounded(ctx,0,-6,38,12,3,'#34313b');
+  rounded(ctx,7,-4,25,3,1,'#be8d63');
+  rounded(ctx,29,-8,10,16,3,'#242632');
+  disc(ctx,-6,0,13,'#403742');
+  disc(ctx,-6,-1,10,'#a58062');
+  disc(ctx,-6,-1,6,warning?'#fff294':'#f3a554');
+  ctx.restore();
+  ctx.save();
+  ctx.translate(x,y);
+  if(portrait) ctx.rotate(-Math.PI/2);
+  rounded(ctx,-33,-51,66,9,4,'#32282c');
+  for(let i=0;i<maxHp;i++) rounded(ctx,-30+i*12,-49,10,5,2,i<hp?'#ffd478':'#63474b');
   ctx.restore();
 }
 
@@ -341,6 +422,13 @@ export function tanksRenderer(canvas: HTMLCanvasElement, playfield: HTMLElement,
       const old=previous?.round===state.round ? previous.players.find(item=>item.id===tank.id && item.alive) : undefined;
       const delta=old ? Math.atan2(Math.sin(tank.angle-old.angle),Math.cos(tank.angle-old.angle)) : 0;
       paintTank(ctx,old?{...tank,x:old.x+(tank.x-old.x)*blend,y:old.y+(tank.y-old.y)*blend,angle:old.angle+delta*blend}:tank,tank.id===userId,time);
+    }
+    const titan=state.boss;
+    if(titan&&titan.hp>0) {
+      const old=previous?.round===state.round?previous.boss:undefined;
+      const delta=old?Math.atan2(Math.sin(titan.angle-old.angle),Math.cos(titan.angle-old.angle)):0;
+      const display=old?{...titan,x:old.x+(titan.x-old.x)*blend,y:old.y+(titan.y-old.y)*blend,angle:old.angle+delta*blend}:titan;
+      paintTitan(ctx,display,time,!!old&&Math.hypot(titan.x-old.x,titan.y-old.y)>.15,portrait);
     }
     const liveShots=new Set(state.projectiles.map(shell=>shell.id));
     for (const id of shotOrigins.keys()) if (!liveShots.has(id)) shotOrigins.delete(id);

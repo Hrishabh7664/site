@@ -25,7 +25,7 @@ import { recordAbandonedMatch, recordMatchResult, ResultError, interruptFailedMa
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
-import { availableGames,createRoom, expireEmptyWaitingRooms, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, reconcileWaitingPlayer, recoverWaitingRoomDeadlines, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
+import { allowsRoomMap,availableGames,createRoom, expireEmptyWaitingRooms, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, reconcileWaitingPlayer, recoverWaitingRoomDeadlines, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
 
 // The only public ingress is one Nginx hop; use the client IP it appends for auth limits.
 const app=Fastify({logger:true,trustProxy:(_address,hop)=>hop===0});
@@ -142,7 +142,7 @@ app.post('/api/tournaments/:id/join',auth,async(req:AuthRequest,reply)=>{const i
 });
 app.get("/api/rooms",auth,async(req:any)=>({rooms:await listRooms(String(req.query.gameId??""))}));
 app.get("/api/rooms/code/:code",auth,async(req:any,reply)=>{const room=await getRoom(String(req.params.code).toUpperCase());return room??reply.code(404).send({error:{code:"ROOM_NOT_FOUND",message:"Room not found or expired."}});});
-app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=(await availableGames()).find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||!game.maps.includes(p.data.map)||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);if(room.gameId!=="tankwars"||room.visibility==="public")io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});
+app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=(await availableGames()).find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||!allowsRoomMap(game,p.data.map)||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);if(room.gameId!=="tankwars"||room.visibility==="public")io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/join",auth,async(req:AuthRequest,reply)=>{try{const room=await joinRoom((req.params as any).code,req.player);io.to(`room:${room.code}`).emit("room:state",room);return room;}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/leave",auth,async(req:AuthRequest,reply)=>{try{return await leaveRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/ready",auth,async(req:AuthRequest,reply)=>{try{return await setReady((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});

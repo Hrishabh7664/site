@@ -2,6 +2,8 @@
 import { test } from 'node:test';
 import { TanksSimulation } from '../dist/tanks/index.js';
 import { advanceBodies } from '../dist/tanks/physics.js';
+import { getTankMap, makeCover } from '../dist/tanks/maps.js';
+import { advanceTitan, clearPath, spawnTitan, TITAN_COLOR } from '../dist/tanks/titan.js';
 
 const roster = count => Array.from({length:count},(_,i)=>({id:'tank-'+i}));
 const create = (count,map='Dust') => new TanksSimulation({players:roster(count), config:{map}});
@@ -24,6 +26,105 @@ function shot(room,index,angle) {
   control(room,index,'release');
 }
 const difference=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+
+test('all four arenas have eight clear spawns with traversable routes between them',()=>{
+  for(const name of ['Dust','Scrapyard','Labyrinth','Iron Titan']) {
+    const map=getTankMap(name), cover=makeCover(map);
+    const clear=(x,y)=>x>=22&&y>=22&&x<=map.width-22&&y<=map.height-22&&cover.every(box=>
+      Math.hypot(Math.max(box.x-x,x-box.x-box.width,0),Math.max(box.y-y,y-box.y-box.height,0))>=22);
+    for(const point of map.spawns) assert.ok(clear(point.x,point.y),name+' spawn clearance');
+    const step=10;
+    const nearest=({x,y})=>[Math.round(x/step)*step,Math.round(y/step)*step];
+    const queue=[nearest(map.spawns[0])], visited=new Set([queue[0].join(',')]);
+    for(const [x,y] of queue) {
+      for(const next of [[x+step,y],[x-step,y],[x,y+step],[x,y-step]]) {
+        if(visited.has(next.join(','))||!clear(...next)) continue;
+        visited.add(next.join(','));
+        queue.push(next);
+      }
+    }
+    assert.ok(map.spawns.every(spawn=>visited.has(nearest(spawn).join(','))),name+' connected routes');
+    const full=game(8,name).snapshot();
+    assert.equal(full.map,name);
+    assert.equal(new Set(full.players.map(({x,y})=>x+','+y)).size,8);
+    assert.equal(Boolean(full.boss),name==='Iron Titan');
+  }
+});
+
+test('Scrapyard barrels move from tank contact, settle, and break with one shot',()=>{
+  const room=game(2,'Scrapyard');
+  const barrel=room.obstacles.find(box=>box.kind==='barrel');
+  assert.ok(room.obstacles.filter(box=>box.inverseMass>0).length>20);
+  assert.ok(barrel.inverseMass>room.obstacles.find(box=>box.kind==='wood').inverseMass);
+  Object.assign(barrel,{x:270,y:80,vx:0,vy:0});
+  Object.assign(room.players[0],{x:246,y:100,angle:0});
+  // The initial press has no ammunition, so this contact can be isolated from shell damage.
+  room.players[0].ammo=0;
+  room.players[0].reload=20;
+  control(room,0,'press');
+  tick(room,10);
+  assert.ok(barrel.x>270);
+  control(room,0,'release');
+  tick(room,30);
+  assert.equal(barrel.vx,0);
+  Object.assign(room.players[0],{x:barrel.x-55,y:barrel.y+barrel.height/2,ammo:3});
+  shot(room,0,0);
+  tick(room,4);
+  assert.ok(!room.snapshot().obstacles.some(box=>box.id===barrel.id));
+});
+
+test('Iron Titan takes five player shell hits, pays one finishing bonus and respawns next round',()=>{
+  const room=game(2,'Iron Titan');
+  room.obstacles=[];
+  assert.equal(room.snapshot().boss.hp,5);
+  for(let i=0;i<6;i++) {
+    const {x,y}=room.snapshot().boss;
+    const shooter=room.players[i%2];
+    Object.assign(shooter,{x:x+(i%2?62:-62),y,ammo:3});
+    shot(room,i%2,i%2?Math.PI:0);
+    tick(room,2);
+    assert.equal(room.snapshot().boss.hp,Math.max(0,4-i));
+    assert.deepEqual(room.snapshot().players.map(player=>player.score),i<4?[0,0]:[2,0]);
+  }
+  assert.equal(room.snapshot().effects.filter(effect=>effect.color===TITAN_COLOR&&effect.kind==='tank').length,1);
+  room.players[1].alive=false;
+  tick(room,140);
+  assert.equal(room.snapshot().round,2);
+  assert.equal(room.snapshot().boss.hp,5);
+  assert.equal(room.result()[0].score,3);
+  assert.equal(room.result().length,2);
+});
+
+test('Titan AI uses visible targets, patrol steering and telegraphs a radial burst',()=>{
+  const map=getTankMap('Iron Titan'), titan=spawnTitan(map.boss);
+  const close={id:'red',x:700,y:400}, far={id:'blue',x:815,y:565};
+  const [wall]=makeCover(map);
+  Object.assign(wall,{x:605,y:374,width:30,height:48});
+  assert.equal(clearPath(titan,close,[wall],5),false);
+  assert.equal(clearPath(titan,far,[wall],5),true);
+  advanceTitan(titan,map,[close,far],[wall],1/30);
+  assert.equal(titan.targetId,far.id);
+  titan.repath=0;
+  advanceTitan(titan,map,[far,close],[],1/30);
+  assert.equal(titan.targetId,close.id);
+  const attacks=[];
+  for(let i=0;i<400;i++) {
+    const attack=advanceTitan(titan,map,[far,close],[],1/30);
+    if(attack) attacks.push(attack.angles.length);
+  }
+  assert.deepEqual(attacks.slice(0,3),[1,1,6]);
+  const room=game(2,'Iron Titan');
+  const before=room.snapshot().boss;
+  tick(room,32);
+  const after=room.snapshot().boss;
+  assert.ok(Math.hypot(before.x-after.x,before.y-after.y)>20);
+  let fired=false;
+  for(let i=0;i<180&&!fired;i++) {
+    tick(room,1);
+    fired=room.snapshot().effects.some(effect=>effect.kind==='fire'&&effect.color===TITAN_COLOR);
+  }
+  assert.ok(fired,'Titan engages players in their opening lanes');
+});
 
 test('a short press fires once, reverses the server spin by 20% and does not move',()=>{
   const room=game(), initial=room.snapshot().players[0];
@@ -238,8 +339,8 @@ test('last survivor scores once, the arena restores cover, and three rounds prod
   assert.deepEqual(room.result().map(({score,rank,winner})=>[score,rank,winner]),[[3,1,true],[0,2,false]]);
 });
 
-test('2–8 seats leave clearance from walls, cover and each other on both maps',()=>{
-  for(const map of ['Dust','Bunker']) {
+test('2–8 seats leave clearance from walls, cover and each other on every arena',()=>{
+  for(const map of ['Dust','Scrapyard','Labyrinth','Iron Titan','Bunker']) {
     for(let count=2;count<=8;count++) {
       const room=game(count,map);
       const {players,width,height,obstacles}=room.snapshot();

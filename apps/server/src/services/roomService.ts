@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { pool,redis } from "../db/clients.js";
 import {setting} from '../platformPolicy.js';
 import games from "../registry/games.json" with { type: "json" };
@@ -22,10 +22,47 @@ const key = (code: string) => `room:${code}`;
 export async function getRoom(code: string) { const raw = await redis.get(key(code)); return raw ? JSON.parse(raw) as Room : null; }
 export function summary(room: Room): RoomSummary { return { id: room.id, code: room.code, gameId: room.gameId, visibility: room.visibility, hostName: room.players.find(p => p.id === room.hostId)?.displayName ?? "Unknown player", map: room.map, mode: room.mode, playerCount: room.players.length, maxPlayers: room.maxPlayers, status: room.status }; }
 export async function listRooms(gameId: string): Promise<RoomSummary[]> { try{await playable(gameId);}catch{return [];}const codes = await redis.smembers(`game:${gameId}:rooms`); const rooms: Room[] = []; for (const code of codes) { const room = await getRoom(code); if (!room || room.visibility !== "public" || room.status !== "waiting" || room.players.length >= room.maxPlayers) { await redis.srem(`game:${gameId}:rooms`, code); if (!room) io?.emit("room:removed", { code, gameId }); continue; } rooms.push(room); } return rooms.sort((a,b) => b.createdAt-a.createdAt).slice(0,10).map(summary); }
-const createScript=`if redis.call('EXISTS',KEYS[1])==1 then return 'CODE_GENERATION_FAILED' end; if redis.call('EXISTS',KEYS[3])==1 then return 'USER_IN_OTHER_ROOM' end; local room=cjson.decode(ARGV[1]); local ttl=tonumber(ARGV[2]); redis.call('SET',KEYS[1],ARGV[1],'EX',ttl); redis.call('SADD',KEYS[2],room.hostId); redis.call('EXPIRE',KEYS[2],ttl); redis.call('SET',KEYS[3],room.code,'EX',ttl); if room.visibility=='public' then redis.call('SADD',KEYS[4],room.code); redis.call('EXPIRE',KEYS[4],ttl); redis.call('SADD',KEYS[5],room.code); redis.call('EXPIRE',KEYS[5],ttl) end; return 'OK'`;
-export async function createRoom(user: PlayerSummary, input: { gameId: string; map: string; mode: string; visibility: "public"|"private"; maxPlayers: number }, keepAssignment=false): Promise<Room> { const game=await playable(input.gameId,input.mode);if(!game.maps.includes(input.map)||input.maxPlayers<(game.id==='tankwars'?2:1)||input.maxPlayers>game.maxPlayers)throw Error('INVALID_INPUT');if(!keepAssignment)await leaveCurrent(user.id);
+export const allowsRoomMap = (game:{id:string;maps:string[]},map:string) => game.maps.includes(map) || game.id==='tankwars' && map==='Random';
+const createScript=`
+if redis.call('EXISTS',KEYS[1])==1 then return 'CODE_GENERATION_FAILED' end
+if redis.call('EXISTS',KEYS[3])==1 then return 'USER_IN_OTHER_ROOM' end
+local room=cjson.decode(ARGV[1])
+local ttl=tonumber(ARGV[2])
+if room.gameId=='tankwars' and room.map=='Random' then
+  local maps=cjson.decode(ARGV[3])
+  local allowed={}
+  for _,map in ipairs(maps) do allowed[map]=true end
+  local saved=redis.call('GET',KEYS[6])
+  local rotation=saved and cjson.decode(saved) or {remaining={}}
+  local remaining={}
+  for _,map in ipairs(rotation.remaining) do
+    if allowed[map] then table.insert(remaining,map) end
+  end
+  local choices={}
+  if #remaining==0 then remaining=maps end
+  for i,map in ipairs(remaining) do
+    if map~=rotation.last or #remaining==1 then table.insert(choices,i) end
+  end
+  local pick=choices[1+tonumber(ARGV[4])%#choices]
+  room.map=table.remove(remaining,pick)
+  redis.call('SET',KEYS[6],cjson.encode({last=room.map,remaining=remaining}),'EX',86400)
+end
+local raw=cjson.encode(room)
+redis.call('SET',KEYS[1],raw,'EX',ttl)
+redis.call('SADD',KEYS[2],room.hostId)
+redis.call('EXPIRE',KEYS[2],ttl)
+redis.call('SET',KEYS[3],room.code,'EX',ttl)
+if room.visibility=='public' then
+  redis.call('SADD',KEYS[4],room.code)
+  redis.call('EXPIRE',KEYS[4],ttl)
+  redis.call('SADD',KEYS[5],room.code)
+  redis.call('EXPIRE',KEYS[5],ttl)
+end
+return raw`;
+export async function createRoom(user: PlayerSummary, input: { gameId: string; map: string; mode: string; visibility: "public"|"private"; maxPlayers: number }, keepAssignment=false): Promise<Room> { const game=await playable(input.gameId,input.mode);if(!allowsRoomMap(game,input.map)||input.maxPlayers<(game.id==='tankwars'?2:1)||input.maxPlayers>game.maxPlayers)throw Error('INVALID_INPUT');if(!keepAssignment)await leaveCurrent(user.id);
  for(let attempt=0;attempt<8;attempt++){const code=await uniqueCode();const room: Room = { id: randomUUID(), code, gameId: input.gameId, visibility: input.visibility, hostId: user.id, map: input.map, mode: input.mode, maxPlayers: input.maxPlayers, status: "waiting", players: [{ ...user, isHost: true, ready: true }], createdAt: Date.now() };
-  const result=await redis.eval(createScript,5,key(code),`${key(code)}:members`,`userRoom:${user.id}`,`game:${room.gameId}:rooms`,`quickmatch:${room.gameId}`,JSON.stringify(room),String(ttl));if(result==="OK"){await reconcileWaitingRoom(room.code);return room;}if(result==="USER_IN_OTHER_ROOM")throw new Error("USER_IN_OTHER_ROOM");}
+  const result=await redis.eval(createScript,6,key(code),`${key(code)}:members`,`userRoom:${user.id}`,`game:${room.gameId}:rooms`,`quickmatch:${room.gameId}`,`game:${room.gameId}:map-rotation`,JSON.stringify(room),String(ttl),JSON.stringify(game.maps),String(input.map==='Random'?randomInt(0,2147483647):0));
+  if(typeof result==='string'&&result.startsWith('{')){await reconcileWaitingRoom(room.code);return JSON.parse(result) as Room;}if(result==="USER_IN_OTHER_ROOM")throw new Error("USER_IN_OTHER_ROOM");}
  throw new Error("CODE_GENERATION_FAILED");}
 async function uniqueCode(): Promise<string> { const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; for (let i=0;i<8;i++) { const code = Array.from(randomBytes(6), n => alphabet[n % alphabet.length]).join(""); if (!(await redis.exists(key(code)))) return code; } throw new Error("CODE_GENERATION_FAILED"); }
 export let io: import("socket.io").Server | null = null;
@@ -194,7 +231,7 @@ export async function startRoom(code:string,userId:string):Promise<Handoff> { co
  io?.to(recipients).emit("match:starting",handoff);
  return handoff;
 }
-export async function quickMatch(user:PlayerSummary,gameId:string,mode?:string) { const chessMode=gameId==="chess"?(mode??"blitz"):undefined;await playable(gameId,chessMode);const codes=await redis.smembers(`quickmatch:${gameId}`); const candidates:Room[]=[]; for(const c of codes){const r=await getRoom(c); if(r&&r.status==="waiting"&&r.players.length<r.maxPlayers){if(!chessMode||r.mode===chessMode)candidates.push(r);} else await redis.srem(`quickmatch:${gameId}`,c);} candidates.sort((a,b)=>a.createdAt-b.createdAt); for(const candidate of candidates){try{const room=await joinRoom(candidate.code,user);return {room:summary(room),joined:room};}catch(error){if(!["ROOM_FULL","ROOM_STARTED","ROOM_NOT_FOUND"].includes((error as Error).message))throw error;}} const game=games.find(g=>g.id===gameId); if(!game||game.status!=="active")throw new Error("GAME_UNAVAILABLE"); const room=await createRoom(user,{gameId,map:game.maps[0]??"Default",mode:chessMode??game.modes[0]??"standard",visibility:"public",maxPlayers:game.maxPlayers}); return {room:summary(room),joined:room}; }
+export async function quickMatch(user:PlayerSummary,gameId:string,mode?:string) { const chessMode=gameId==="chess"?(mode??"blitz"):undefined;await playable(gameId,chessMode);const codes=await redis.smembers(`quickmatch:${gameId}`); const candidates:Room[]=[]; for(const c of codes){const r=await getRoom(c); if(r&&r.status==="waiting"&&r.players.length<r.maxPlayers){if(!chessMode||r.mode===chessMode)candidates.push(r);} else await redis.srem(`quickmatch:${gameId}`,c);} candidates.sort((a,b)=>a.createdAt-b.createdAt); for(const candidate of candidates){try{const room=await joinRoom(candidate.code,user);return {room:summary(room),joined:room};}catch(error){if(!["ROOM_FULL","ROOM_STARTED","ROOM_NOT_FOUND"].includes((error as Error).message))throw error;}} const game=games.find(g=>g.id===gameId); if(!game||game.status!=="active")throw new Error("GAME_UNAVAILABLE"); const room=await createRoom(user,{gameId,map:gameId==="tankwars"?"Random":game.maps[0]??"Default",mode:chessMode??game.modes[0]??"standard",visibility:"public",maxPlayers:game.maxPlayers}); return {room:summary(room),joined:room}; }
 export async function presenceSnapshot() {
  const [online,arcade]=await Promise.all([redis.smembers('presence:users'),redis.smembers('presence:arcade')]);
  const waiting:PresenceRoom[]=[],matches:PresenceRoom[]=[],seenRooms=new Set<string>(),seenServers=new Set<string>();
