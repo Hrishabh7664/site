@@ -12,6 +12,7 @@ export type TanksSnapshot = {
 export type Frame = { state: TanksSnapshot; previous: TanksSnapshot | null; received: number; interval: number };
 type Context = CanvasRenderingContext2D;
 const TAU = Math.PI*2;
+const TITAN_BURST_PIGMENT = 9;
 export const PIGMENTS = [
   { hue: '#f05d55', light: '#ff9a7e', dark: '#a43131' },
   { hue: '#48a9ed', light: '#8fd7ff', dark: '#2466a7' },
@@ -22,6 +23,7 @@ export const PIGMENTS = [
   { hue: '#fa974e', light: '#ffc294', dark: '#a6532f' },
   { hue: '#db78a9', light: '#ffc1df', dark: '#963f71' },
   { hue: '#db8546', light: '#ffd478', dark: '#5c3c37' },
+  { hue: '#35c7df', light: '#b1f7ff', dark: '#18485d' },
 ];
 
 function shape(ctx: Context, points: number[], fill: string, stroke?: string) {
@@ -269,6 +271,15 @@ function paintShell(ctx: Context, shell: Shell, time: number, trail: number) {
   ctx.save();
   ctx.translate(shell.x,shell.y);
   ctx.rotate(direction);
+  if(shell.color===TITAN_BURST_PIGMENT) {
+    const paint=PIGMENTS[TITAN_BURST_PIGMENT]!;
+    disc(ctx,0,0,10,'#38cce950');
+    disc(ctx,0,0,6,paint.dark);
+    disc(ctx,0,0,4.7,paint.hue);
+    disc(ctx,1,-1,2.1,paint.light);
+    ctx.restore();
+    return;
+  }
   for (let i=0;i<9;i++) {
     const offset=i*5.2+6;
     if (offset>trail) break;
@@ -283,8 +294,8 @@ function paintShell(ctx: Context, shell: Shell, time: number, trail: number) {
   ctx.restore();
 }
 
-function paintTitan(ctx:Context,titan:Titan,time:number,moving:boolean,portrait:boolean) {
-  const {x,y,angle,hp,maxHp,warning}=titan;
+function paintTitan(ctx:Context,titan:Titan,time:number,moving:boolean) {
+  const {x,y,angle,warning}=titan;
   disc(ctx,x+4,y+7,36,'#39272758');
   ctx.save();
   ctx.translate(x,y);
@@ -292,9 +303,13 @@ function paintTitan(ctx:Context,titan:Titan,time:number,moving:boolean,portrait:
   if(warning) {
     ctx.save();
     ctx.globalAlpha=.45+.27*Math.sin(time/65);
-    for(let index=0;index<(warning==='burst'?6:1);index++) {
-      shape(ctx,[38,-4,95,-1,109,0,95,1,38,4],'#fff18b');
-      ctx.rotate(TAU/6);
+    if(warning==='burst') {
+      for(let index=0;index<4;index++) {
+        shape(ctx,[35,-5,73,-3,96,0,73,3,35,5],'#9cf4ff');
+        ctx.rotate(TAU/4);
+      }
+    } else {
+      for(const side of [-8,8]) shape(ctx,[36,side-3,98,side,36,side+3],'#ffd478');
     }
     ctx.restore();
   }
@@ -303,25 +318,22 @@ function paintTitan(ctx:Context,titan:Titan,time:number,moving:boolean,portrait:
     for(let j=-26+(moving?time/28%6:0);j<26;j+=6) rounded(ctx,j,tread+2,3,9,1,'#68616a');
   }
   ctx.lineWidth=2;
-  shape(ctx,[-30,-12,-21,-24,15,-24,29,-14,28,14,15,24,-21,24,-30,12],'#563f43','#25282e');
-  shape(ctx,[-26,-8,-17,-19,14,-20,24,-11,24,10,13,18,-18,18,-26,9],'#a96a4f');
-  shape(ctx,[-24,-9,-17,-19,13,-20,22,-13,11,-13,-20,-11],'#e2ad76');
+  shape(ctx,[-30,-12,-21,-24,15,-24,29,-14,28,14,15,24,-21,24,-30,12],'#3e424d','#23252e');
+  shape(ctx,[-26,-8,-17,-19,14,-20,24,-11,24,10,13,18,-18,18,-26,9],'#626976');
+  shape(ctx,[-24,-9,-17,-19,13,-20,22,-13,11,-13,-20,-11],'#8b949c');
   for(const side of [-15,15]) {
     rounded(ctx,-21,side-2,35,4,2,'#383741');
-    disc(ctx,15,side,2,'#ffc67a');
+    disc(ctx,15,side,2,'#ee765a');
   }
-  rounded(ctx,0,-6,38,12,3,'#34313b');
-  rounded(ctx,7,-4,25,3,1,'#be8d63');
-  rounded(ctx,29,-8,10,16,3,'#242632');
+  for(const side of [-8,8]) {
+    rounded(ctx,0,side-4,36,8,3,'#343744');
+    rounded(ctx,8,side-3,19,2,1,'#757b86');
+    rounded(ctx,28,side-5,9,10,3,'#262834');
+    rounded(ctx,33,side-2,4,4,1,warning==='shot'?'#ffc56d':'#a3423b');
+  }
   disc(ctx,-6,0,13,'#403742');
-  disc(ctx,-6,-1,10,'#a58062');
-  disc(ctx,-6,-1,6,warning?'#fff294':'#f3a554');
-  ctx.restore();
-  ctx.save();
-  ctx.translate(x,y);
-  if(portrait) ctx.rotate(-Math.PI/2);
-  rounded(ctx,-33,-51,66,9,4,'#32282c');
-  for(let i=0;i<maxHp;i++) rounded(ctx,-30+i*12,-49,10,5,2,i<hp?'#ffd478':'#63474b');
+  disc(ctx,-6,-1,10,'#2e3340');
+  disc(ctx,-6,-1,6,warning==='burst'?'#9cf4ff':'#ef6e54');
   ctx.restore();
 }
 
@@ -335,8 +347,9 @@ function paintEffect(ctx: Context, effect: Effect, age: number) {
     if (age<.15) {
       ctx.rotate(effect.angle ?? 0);
       ctx.globalAlpha=1-age/.15;
-      shape(ctx,[0,-3,10,-10,13,-4,26,0,13,4,10,10,0,3],'#fff5ab');
-      disc(ctx,5,0,4,'#fffde1');
+      const burst=effect.color===TITAN_BURST_PIGMENT;
+      shape(ctx,[0,-3,10,-10,13,-4,26,0,13,4,10,10,0,3],burst?'#a2f7ff':'#fff5ab');
+      disc(ctx,5,0,4,burst?'#e0ffff':'#fffde1');
     }
   } else {
     if (progress<.27) {
@@ -428,7 +441,7 @@ export function tanksRenderer(canvas: HTMLCanvasElement, playfield: HTMLElement,
       const old=previous?.round===state.round?previous.boss:undefined;
       const delta=old?Math.atan2(Math.sin(titan.angle-old.angle),Math.cos(titan.angle-old.angle)):0;
       const display=old?{...titan,x:old.x+(titan.x-old.x)*blend,y:old.y+(titan.y-old.y)*blend,angle:old.angle+delta*blend}:titan;
-      paintTitan(ctx,display,time,!!old&&Math.hypot(titan.x-old.x,titan.y-old.y)>.15,portrait);
+      paintTitan(ctx,display,time,!!old&&Math.hypot(titan.x-old.x,titan.y-old.y)>.15);
     }
     const liveShots=new Set(state.projectiles.map(shell=>shell.id));
     for (const id of shotOrigins.keys()) if (!liveShots.has(id)) shotOrigins.delete(id);

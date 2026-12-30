@@ -48,6 +48,7 @@ body:has(> .tank-game) > #root { display:none; }
 .tank-window { justify-self:end;display:flex;align-items:center;gap:6px; }
 .tank-connection { display:flex;color:#e4bc8a; }
 .tank-connection[data-live=true] { color:#bde390; }
+.tank-round-stack { display:grid;justify-items:center;gap:3px;min-width:0;max-width:100%; }
 .tank-round {
   display:flex;
   justify-content:center;
@@ -63,6 +64,22 @@ body:has(> .tank-game) > #root { display:none; }
 }
 .tank-round > span { overflow:hidden;text-overflow:ellipsis; }
 .tank-timer { font-family:'DM Mono',monospace; }
+.tank-boss-health {
+  display:grid;
+  gap:3px;
+  width:clamp(88px,16vw,140px);
+  max-width:100%;
+  padding:3px 5px 5px;
+  border:1px solid #8f5e54;
+  border-radius:6px;
+  background:#2c2432f2;
+  text-align:center;
+  font-size:10px;
+  line-height:1.1;
+}
+.tank-boss-segments { display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px; }
+.tank-boss-segments i { height:5px;border-radius:2px;background:#5b4048; }
+.tank-boss-segments i[data-intact=true] { background:linear-gradient(#ffa37a,#e45c4f); }
 .tank-control {
   display:inline-flex;
   align-items:center;
@@ -133,6 +150,7 @@ body:has(> .tank-game) > #root { display:none; }
   .tank-top > .tank-control > span { display:none; }
   .tank-round { flex-direction:column;gap:1px;max-width:100%;padding-inline:4px; }
   .tank-round > span { max-width:100%; }
+  .tank-boss-health { width:60px; }
   .tank-window { flex-direction:column-reverse; }
   .tank-hud { align-self:center;grid-template-columns:minmax(0,1fr);width:calc(100% - 8px);margin-block:0; }
 }

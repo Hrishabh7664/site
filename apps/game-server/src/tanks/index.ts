@@ -121,9 +121,9 @@ export class TanksSimulation implements Simulation {
     this.fire(id,tank.color,tank,tank.angle,670);
   }
 
-  private fire(ownerId:string,color:number,body:DiscBody,angle:number,speed:number) {
+  private fire(ownerId:string,color:number,body:DiscBody,angle:number,speed:number,offset=0) {
     const dx=Math.cos(angle), dy=Math.sin(angle);
-    const x=body.x+dx*body.radius, y=body.y+dy*body.radius;
+    const x=body.x+dx*body.radius-dy*offset, y=body.y+dy*body.radius+dx*offset;
     this.effect(x,y,'fire',color,angle);
     this.projectiles.push({id:this.nextId++,x,y,vx:dx*speed,vy:dy*speed,ownerId,color});
   }
@@ -245,7 +245,7 @@ export class TanksSimulation implements Simulation {
     if(titan && titan.hp>0) {
       const opponents=this.players.filter(tank=>tank.alive&&this.connected.has(tank.id));
       const attack=advanceTitan(titan,this.arena,opponents,this.obstacles,dt);
-      if(attack) for(const angle of attack.angles) this.fire(TITAN_ID,TITAN_COLOR,titan,angle,attack.speed);
+      if(attack) for(const {angle,offset} of attack.shots) this.fire(TITAN_ID,attack.color,titan,angle,attack.speed,offset);
     }
     const start=this.players.map(({x,y})=>({x,y}));
     const step=dt/PHYSICS_STEPS;

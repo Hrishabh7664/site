@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { TanksSimulation } from '../dist/tanks/index.js';
 import { advanceBodies } from '../dist/tanks/physics.js';
 import { getTankMap, makeCover } from '../dist/tanks/maps.js';
-import { advanceTitan, clearPath, spawnTitan, TITAN_COLOR } from '../dist/tanks/titan.js';
+import { advanceTitan, clearPath, spawnTitan, TITAN_BURST_COLOR, TITAN_COLOR } from '../dist/tanks/titan.js';
 
 const roster = count => Array.from({length:count},(_,i)=>({id:'tank-'+i}));
 const create = (count,map='Dust') => new TanksSimulation({players:roster(count), config:{map}});
@@ -110,9 +110,12 @@ test('Titan AI uses visible targets, patrol steering and telegraphs a radial bur
   const attacks=[];
   for(let i=0;i<400;i++) {
     const attack=advanceTitan(titan,map,[far,close],[],1/30);
-    if(attack) attacks.push(attack.angles.length);
+    if(attack) attacks.push(attack);
   }
-  assert.deepEqual(attacks.slice(0,3),[1,1,6]);
+  assert.deepEqual(attacks.slice(0,3).map(attack=>[attack.color,attack.shots.length]),[[TITAN_COLOR,2],[TITAN_COLOR,2],[TITAN_BURST_COLOR,4]]);
+  assert.deepEqual(attacks[0].shots.map(shot=>shot.offset),[-8,8]);
+  const burst=attacks[2].shots;
+  assert.ok(burst.every(({angle},index)=>Math.abs(angle-burst[0].angle-index*Math.PI/2)<.001));
   const room=game(2,'Iron Titan');
   const before=room.snapshot().boss;
   tick(room,32);

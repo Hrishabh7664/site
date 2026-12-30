@@ -8,6 +8,7 @@ export const TITAN_HEALTH = 5;
 export const TITAN_BONUS = 2;
 export const TITAN_ID = 'iron-titan';
 export const TITAN_COLOR = 8;
+export const TITAN_BURST_COLOR = 9;
 export const TITAN_SPEED = 92;
 const TRACK_RANGE = 530;
 const TAU = 2*Math.PI;
@@ -78,11 +79,12 @@ export function advanceTitan(titan:Titan, arena:TankMap, opponents:readonly Oppo
     titan.cooldown=attack==='burst'?2.7:1.85;
     if(attack==='burst') {
       titan.attacks++;
-      return {angles:Array.from({length:6},(_,index)=>titan.angle+index*TAU/6),speed:305};
+      return {color:TITAN_BURST_COLOR,speed:295,shots:Array.from({length:4},(_,index)=>
+        ({angle:titan.angle+index*TAU/4,offset:0}))};
     }
     if(target&&clearPath(titan,target,cover,5) && Math.abs(Math.sin((heading(titan,target)-titan.angle)/2))<.10) {
       titan.attacks++;
-      return {angles:[titan.angle],speed:440};
+      return {color:TITAN_COLOR,speed:420,shots:[{angle:titan.angle,offset:-8},{angle:titan.angle,offset:8}]};
     }
     return;
   }

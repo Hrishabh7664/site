@@ -62,7 +62,7 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
       if (value.phase!=='playing'||!value.players.some(tank=>tank.id===userId&&tank.alive)) releaseInput();
       setState(old=>{
         const changed=!old||old.phase!==value.phase||old.round!==value.round||old.seconds!==value.seconds||
-          old.roundWinner!==value.roundWinner||old.players.some((tank,i)=>{
+          old.roundWinner!==value.roundWinner||old.boss?.hp!==value.boss?.hp||old.players.some((tank,i)=>{
             const next=value.players[i];
             return !next||tank.ammo!==next.ammo||tank.alive!==next.alive||tank.online!==next.online||tank.score!==next.score;
           });
@@ -143,6 +143,7 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
   },[userId]);
   const name=(id: string|null)=>handoff.players.find(player=>player.id===id)?.displayName??'Player';
   const me=state?.players.find(player=>player.id===userId);
+  const boss=state?.boss;
   const winner=result?.players.find(player=>player.winner);
   const cancelled=result&&result.status!=='completed';
   const rank=result?.players.find(player=>player.userId===userId);
@@ -165,11 +166,19 @@ export default function TanksLaunch({ handoff,userId,onReturn }: { handoff: Hand
     <div className="tank-overlays">
       <header className="tank-top">
         <button className="tank-control" aria-label="Exit to Arcade" onClick={exitToArcade}><ArrowLeft size={17}/> <span>Arcade</span></button>
-        <div className="tank-round" title={handoff.config.map+' arena'}>
-          {message||fullscreenError?<span role="status">{fullscreenError?'Fullscreen unavailable':message}</span>:<>
-            <span>Round {state?.round??1}/{state?.totalRounds??3}</span>
-            <span className="tank-timer" aria-label="Round timer">{state?.seconds}s</span>
-          </>}
+        <div className="tank-round-stack">
+          <div className="tank-round" title={handoff.config.map+' arena'}>
+            {message||fullscreenError?<span role="status">{fullscreenError?'Fullscreen unavailable':message}</span>:<>
+              <span>Round {state?.round??1}/{state?.totalRounds??3}</span>
+              <span className="tank-timer" aria-label="Round timer">{state?.seconds}s</span>
+            </>}
+          </div>
+          {boss&&<div className="tank-boss-health" role="meter" aria-label="Iron Titan health" aria-valuemin={0} aria-valuemax={boss.maxHp} aria-valuenow={boss.hp}>
+            <span>Iron Titan</span>
+            <div className="tank-boss-segments" aria-hidden="true">
+              {Array.from({length:boss.maxHp},(_,index)=><i key={index} data-intact={index<boss.hp}/>)}
+            </div>
+          </div>}
         </div>
         <div className="tank-window">
           <span className="tank-connection" data-live={connection==='Live'} title={connection} aria-label={connection}><Radio size={15}/></span>

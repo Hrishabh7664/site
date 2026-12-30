@@ -52,12 +52,19 @@ test('Scrapyard and Iron Titan synchronize across authenticated desktop and mobi
         const initial=host.frames.latest()!.boss!;
         expect(initial).toMatchObject({hp:5,maxHp:5});
         expect(guest.frames.latest()?.boss?.hp).toBe(5);
+        for(const client of [host,guest]) {
+          const meter=client.page.getByRole('meter',{name:'Iron Titan health'});
+          await expect(meter).toHaveAttribute('aria-valuenow','5');
+          await expect(meter).toBeInViewport({ratio:1});
+        }
+        await guest.page.setViewportSize({width:844,height:390});
+        await expect(guest.page.getByRole('meter',{name:'Iron Titan health'})).toBeInViewport({ratio:1});
         await expect.poll(()=>{
           const current=guest.frames.latest()!.boss!;
           return Math.hypot(current.x-initial.x,current.y-initial.y);
         },{timeout:3500}).toBeGreaterThan(20);
-        await expect.poll(()=>guest.frames.shots(8),{timeout:13000}).toBeGreaterThan(0);
-        await expect.poll(()=>host.frames.shots(8)).toBeGreaterThan(0);
+        await expect.poll(()=>guest.frames.shots(8),{timeout:13000}).toBeGreaterThanOrEqual(2);
+        await expect.poll(()=>host.frames.shots(8)).toBeGreaterThanOrEqual(2);
         const point=host.frames.latest()!.boss!, other=guest.frames.latest()!.boss!;
         expect(Math.hypot(point.x-other.x,point.y-other.y)).toBeLessThan(22);
       }
