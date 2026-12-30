@@ -9,10 +9,11 @@ export const TITAN_BONUS = 2;
 export const TITAN_ID = 'iron-titan';
 export const TITAN_COLOR = 8;
 export const TITAN_BURST_COLOR = 9;
-export const TITAN_SPEED = 60;
+export const TITAN_SPEED = 40;
 const TRACK_RANGE = 530;
-const TURN_SPEED = 1.45;
-const BURST_INTERVAL = 2;
+const TURN_SPEED = .95;
+const BURST_INTERVAL = 4;
+const BURST_SPEED = 225;
 const BURST_WARNING = .55;
 const SHOT_WARNING = .42;
 const TIMER_EPSILON = 1e-6;
@@ -79,7 +80,7 @@ export function advanceTitan(titan:Titan, arena:TankMap, opponents:readonly Oppo
     titan.burstIn+=BURST_INTERVAL;
     titan.warning=null;
     titan.steering=null;
-    return {color:TITAN_BURST_COLOR,speed:295,shots:Array.from({length:4},(_,index)=>
+    return {color:TITAN_BURST_COLOR,speed:BURST_SPEED,shots:Array.from({length:4},(_,index)=>
       ({angle:titan.angle+index*TAU/4,offset:0}))};
   }
   if(titan.burstIn<=BURST_WARNING){

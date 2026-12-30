@@ -119,29 +119,30 @@ test('Titan uses visible targets, slower steering and paired cannon fire',()=>{
   tick(room,32);
   const after=room.snapshot().boss;
   assert.ok(Math.hypot(before.x-after.x,before.y-after.y)>20);
-  assert.ok(Math.hypot(before.x-after.x,before.y-after.y)<=64);
-  assert.ok(Math.abs(difference(after.angle,before.angle))<=32/30*1.45+.001);
+  assert.ok(Math.hypot(before.x-after.x,before.y-after.y)<=32/30*40+.001);
+  assert.ok(Math.abs(difference(after.angle,before.angle))<=32/30*.95+.001);
 });
 
-test('Titan telegraphs and fires a four-way burst every two seconds without line of sight',()=>{
+test('Titan telegraphs and fires a slower four-way burst every four seconds without line of sight',()=>{
   const map=getTankMap('Iron Titan'), titan=spawnTitan(map.boss);
   const opponent={id:'red',x:700,y:400};
   const [wall]=makeCover(map);
   Object.assign(wall,{x:605,y:374,width:30,height:48});
   for(let frame=0;frame<60;frame++) assert.equal(advanceTitan(titan,map,[],[wall],1/30),undefined);
   const bursts=[];
-  for(let frame=1;frame<=180;frame++) {
+  for(let frame=1;frame<=360;frame++) {
     const wasCharging=titan.warning==='burst';
     const attack=advanceTitan(titan,map,[opponent],[wall],1/30);
     if(!attack) continue;
     assert.equal(attack.color,TITAN_BURST_COLOR);
+    assert.equal(attack.speed,225);
     assert.ok(wasCharging);
     assert.equal(titan.steering,null);
     assert.equal(attack.shots.length,4);
     assert.ok(attack.shots.every(({angle},index)=>Math.abs(angle-attack.shots[0].angle-index*Math.PI/2)<.001));
     bursts.push(frame);
   }
-  assert.deepEqual(bursts,[60,120,180]);
+  assert.deepEqual(bursts,[120,240,360]);
 });
 
 test('a short press fires once, reverses the server spin by 20% and does not move',()=>{
