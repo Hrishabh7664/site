@@ -226,6 +226,29 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     expect(distance(grab(observer,tapper)!,touchStopped)).toBe(0);
 
     const watchFull=fullGuests[0];
+    const crateId=8;
+    const crate=(client:typeof red)=>client.frames.latest()?.obstacles.find(box=>box.id===crateId);
+    const initialCrate=crate(fullHost)!;
+    const pushArea=(await fire(watchFull.page).boundingBox())!;
+    const pushPoint={x:pushArea.x+pushArea.width/2,y:pushArea.y+pushArea.height/2};
+    const pushTouch=await watchFull.context.newCDPSession(watchFull.page);
+    await expect.poll(()=>{
+      const driver=grab(watchFull,watchFull)!;
+      const aim=Math.atan2(initialCrate.y+initialCrate.height/2-driver.y,initialCrate.x+initialCrate.width/2-driver.x);
+      return Math.abs(turns(driver.angle,aim));
+    },{intervals:[12],timeout:4500}).toBeLessThan(.14);
+    await pushTouch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pushPoint]});
+    await expect.poll(()=>{
+      const moved=crate(fullHost);
+      return moved?Math.hypot(moved.x-initialCrate.x,moved.y-initialCrate.y):0;
+    },{intervals:[30,60],timeout:2500}).toBeGreaterThan(12);
+    await pushTouch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await expect.poll(()=>grab(fullHost,watchFull)?.pressed).toBe(false);
+    await expect.poll(()=>{
+      const local=crate(watchFull),remote=crate(fullHost);
+      return local&&remote&&Math.hypot(local.x-remote.x,local.y-remote.y)<.04;
+    }).toBe(true);
+
     const box=(await fire(fullHost.page).boundingBox())!;
     await fullHost.page.mouse.move(box.x+box.width/2,box.y+box.height/2);
     await fullHost.page.mouse.down();

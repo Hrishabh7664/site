@@ -331,7 +331,11 @@ export function tanksRenderer(canvas: HTMLCanvasElement, playfield: HTMLElement,
     }
     const presentEffects=new Set(state.effects.map(effect=>effect.id));
     for (const id of births.keys()) if (!presentEffects.has(id)) births.delete(id);
-    for (const box of state.obstacles) paintObstacle(ctx,box);
+    for (const box of state.obstacles) {
+      const old=previous?.round===state.round?previous.obstacles.find(obstacle=>obstacle.id===box.id):undefined;
+      const display=old?{...box,x:old.x+(box.x-old.x)*blend,y:old.y+(box.y-old.y)*blend}:box;
+      paintObstacle(ctx,display);
+    }
     for (const tank of state.players) {
       if (!tank.alive) continue;
       const old=previous?.round===state.round ? previous.players.find(item=>item.id===tank.id && item.alive) : undefined;
