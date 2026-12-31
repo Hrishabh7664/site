@@ -79,7 +79,7 @@ export function reputationAdminRoutes(app:FastifyInstance){
     if(!id.success||!input.success)return fail(reply,400,'INVALID_TECHNICAL_CREDIT');
     const granted=await transaction(async client=>{
       const post=await client.query(`SELECT 1 FROM tech_hub_items t JOIN posts p ON p.id=t.post_id
-        WHERE t.post_id=$1 AND t.format IN ('project','resource') AND p.deleted_at IS NULL AND NOT p.anonymous`,[id.data]);
+        WHERE t.post_id=$1 AND t.format IN ('project','resource') AND p.deleted_at IS NULL AND NOT p.anonymous FOR UPDATE OF p,t`,[id.data]);
       if(!post.rowCount)return false;
       if(input.data.approved)await client.query(`INSERT INTO technical_reputation_approvals(post_id,approved_by) VALUES($1,$2)
         ON CONFLICT(post_id) DO NOTHING`,[id.data,admin(request)]);

@@ -30,6 +30,7 @@ async function detail(id:string,user:{id:string;role:string}){
     CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "authorName",
     CASE WHEN u.privacy_profile='private' THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS "authorFlair",
     t.category,t.format,t.github_url AS "githubUrl",t.event_at AS "eventAt",t.team_size AS "teamSize",
+    t.format IN ('project','resource') AND EXISTS(SELECT 1 FROM technical_reputation_approvals a WHERE a.post_id=p.id) AS "showcaseApproved",
     (SELECT coalesce(sum(v.value),0)::int FROM post_votes v WHERE v.post_id=p.id) AS score,
     (SELECT count(*)::int FROM post_comments pc WHERE pc.post_id=p.id AND pc.deleted_at IS NULL) AS "commentCount",
     (SELECT value FROM post_votes v WHERE v.post_id=p.id AND v.user_id=$2) AS "viewerVote",
@@ -87,8 +88,11 @@ export function techHubRoutes(app:FastifyInstance){
         const member=await client.query('SELECT 1 FROM community_memberships m JOIN posts p ON p.community_id=m.community_id WHERE p.id=$1 AND m.user_id=$2 FOR SHARE OF m',[id,user.id]);
         if(!member.rowCount){await client.query('ROLLBACK');return fail(reply,403,'MEMBERSHIP_REQUIRED');}
       }
-      await client.query('UPDATE posts SET body=$2,updated_at=now() WHERE id=$1',[id,value.body]);
-      await client.query('UPDATE tech_hub_items SET category=$2,format=$3,github_url=$4,event_at=$5,team_size=$6 WHERE post_id=$1',[id,value.category,value.format,value.githubUrl??null,value.eventAt??null,value.teamSize??null]);
+      const changedPost=await client.query('UPDATE posts SET body=$2,updated_at=now() WHERE id=$1 AND body IS DISTINCT FROM $2',[id,value.body]);
+      const changedItem=await client.query(`UPDATE tech_hub_items SET category=$2,format=$3,github_url=$4,event_at=$5,team_size=$6 WHERE post_id=$1
+        AND (category,format,github_url,event_at,team_size) IS DISTINCT FROM ($2,$3,$4,$5,$6)`,
+      [id,value.category,value.format,value.githubUrl??null,value.eventAt??null,value.teamSize??null]);
+      if(changedPost.rowCount||changedItem.rowCount)await client.query('DELETE FROM technical_reputation_approvals WHERE post_id=$1',[id]);
       await client.query('COMMIT');return detail(id,user);
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });

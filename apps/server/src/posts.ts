@@ -111,8 +111,12 @@ export function postRoutes(app:FastifyInstance){
     const parsed=createPost.safeParse(request.body);if(!parsed.success)return error(reply,400,'INVALID_POST');
     const {body,kind,communitySlug,anonymous,pollOptions,attachmentIds}=parsed.data;
     let communityId:string|null=null;
-    if(communitySlug){const group=await pool.query('SELECT id FROM communities WHERE slug=$1',[communitySlug]);if(!group.rowCount)return error(reply,404,'COMMUNITY_NOT_FOUND');communityId=group.rows[0].id;const member=await pool.query('SELECT 1 FROM community_memberships WHERE community_id=$1 AND user_id=$2',[communityId,user.id]);if(!member.rowCount)return error(reply,403,'MEMBERSHIP_REQUIRED');}
+    if(communitySlug){const group=await pool.query('SELECT id FROM communities WHERE slug=$1 AND archived_at IS NULL',[communitySlug]);if(!group.rowCount)return error(reply,404,'COMMUNITY_NOT_FOUND');communityId=group.rows[0].id;}
     const client=await pool.connect();try{await client.query('BEGIN');
+      if(communityId){
+        const member=await client.query('SELECT 1 FROM community_memberships WHERE community_id=$1 AND user_id=$2 FOR SHARE',[communityId,user.id]);
+        if(!member.rowCount){await client.query('ROLLBACK');return error(reply,403,'MEMBERSHIP_REQUIRED');}
+      }
       const inserted=await client.query('INSERT INTO posts(author_id,community_id,kind,body,anonymous) VALUES($1,$2,$3,$4,$5) RETURNING id',[anonymous?null:user.id,communityId,kind,body,anonymous]);
       const id=inserted.rows[0].id as string;
       if(anonymous)await client.query('INSERT INTO anonymous_post_authors(post_id,user_id) VALUES($1,$2)',[id,user.id]);
@@ -135,10 +139,20 @@ export function postRoutes(app:FastifyInstance){
     const user=await viewer(app,request,reply);if(!user)return reply;
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
     const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');
-    if(post.community_slug==='tech-hub'&&!post.viewer_role)return error(reply,403,'MEMBERSHIP_REQUIRED');
     if(!await isOwner(post,user.id))return error(reply,403,'OWNER_REQUIRED');
     const parsed=editBody.safeParse(request.body);if(!parsed.success)return error(reply,400,'INVALID_POST');
-    await pool.query('UPDATE posts SET body=$2,updated_at=now() WHERE id=$1',[id,parsed.data.body]);return (await summaries([id],user.id))[0];
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      if(post.community_slug==='tech-hub'){
+        const member=await client.query('SELECT 1 FROM community_memberships WHERE community_id=$1 AND user_id=$2 FOR SHARE',[post.community_id,user.id]);
+        if(!member.rowCount){await client.query('ROLLBACK');return error(reply,403,'MEMBERSHIP_REQUIRED');}
+      }
+      const changed=await client.query('UPDATE posts SET body=$2,updated_at=now() WHERE id=$1 AND body IS DISTINCT FROM $2',[id,parsed.data.body]);
+      if(changed.rowCount&&post.community_slug==='tech-hub')await client.query('DELETE FROM technical_reputation_approvals WHERE post_id=$1',[id]);
+      await client.query('COMMIT');
+    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+    return (await summaries([id],user.id))[0];
   });
 
   app.delete('/api/posts/:id',async(request,reply)=>{

@@ -4,6 +4,8 @@
 
 **Current phase:** Phase 4, competitive play and campus engagement. Guild has four authoritative multiplayer games, trusted match history, a Guild Master portal, social feeds and messaging. The audit found tournament scheduling and enrollment, self-reported SGPA, existing flair fields and a private Tech Club. These features are the starting point for the Phase 4 changes.
 
+**Release status:** Phase 4 is integrated into the primary `site` Compose project. Official academic rankings require authorized college records and student consent. The release was verified with disposable accounts and an isolated Mailpit instance. Phase 5 requires a separate request.
+
 ## Ordered work
 
 1. Add [Arcade rankings and Chess Elo](docs/gaming-rankings.md) to trusted match records.
