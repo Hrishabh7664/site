@@ -17,37 +17,28 @@ export default function AcademicRankings(){
   </section>;
 }
 
-const academicScopes=[['campus','Campus-wide'],['branch','Branch'],['year','Academic year']] as const;
+const academicScopes=[['campus','Campus-wide'],['branch','Branch']] as const;
 const branches=['IT','CE','EXTC','MECH','CIVIL','ELECTRICAL','AIDS','ECS'];
 
 function AcademicResults(){
-  const [scope,setScope]=useState<string>('campus');
+  const [scope,setScope]=useState<'campus'|'branch'>('campus');
   const [branch,setBranch]=useState(branches[0]);
-  const [year,setYear]=useState('1');
-  const [term,setTerm]=useState('');
+  const selectedBranch=scope==='branch'?branch:null;
   const [entries,setEntries]=useState<Entry[]|null>(null);
   const [error,setError]=useState('');
   useEffect(()=>{
     const controller=new AbortController();
-    const filters=new URLSearchParams();
-    if(scope==='branch') filters.set('branch',branch);
-    if(scope==='year') filters.set('year',year);
-    if(term) filters.set('semester',term);
+    const query=selectedBranch?'?'+new URLSearchParams({branch:selectedBranch}):'';
     setEntries(null);setError('');
-    void request<{items:Entry[]}>('/leaderboards/academic?'+filters.toString(),{signal:controller.signal})
+    void request<{items:Entry[]}>('/leaderboards/academic'+query,{signal:controller.signal})
       .then(result=>{if(!controller.signal.aborted)setEntries(result.items);})
       .catch(cause=>{if(!controller.signal.aborted)setError((cause as Error).message);});
     return ()=>controller.abort();
-  },[scope,branch,year,term]);
+  },[selectedBranch]);
   return <div className="ranking-content">
     <h2>Academic Top 50</h2>
     <div className="ranking-tabs" role="group" aria-label="Academic scope">{academicScopes.map(([id,label])=><button type="button" key={id} aria-pressed={id===scope} onClick={()=>setScope(id)}>{label}</button>)}</div>
     {scope==='branch'&&<div className="ranking-tabs" role="group" aria-label="Branch">{branches.map(value=><button type="button" key={value} aria-pressed={branch===value} onClick={()=>setBranch(value)}>{value}</button>)}</div>}
-    {scope==='year'&&<div className="ranking-tabs" role="group" aria-label="Academic year">{Array.from({length:8},(_,i)=><button type="button" key={i+1} aria-pressed={year===String(i+1)} onClick={()=>setYear(String(i+1))}>Year {i+1}</button>)}</div>}
-    <div className="ranking-tabs" role="group" aria-label="Semester">
-      <button type="button" aria-pressed={!term} onClick={()=>setTerm('')}>Latest verified</button>
-      {Array.from({length:16},(_,i)=><button type="button" key={i+1} aria-pressed={term===String(i+1)} onClick={()=>setTerm(String(i+1))}>Semester {i+1}</button>)}
-    </div>
     {error?<p role="alert">{error}</p>:!entries?<p role="status">Loading academic rankings…</p>
       :entries.length===0?<p>No verified academic records with consent match these filters.</p>
       :<div className="academic-table"><table>

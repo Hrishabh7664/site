@@ -59,15 +59,21 @@ test('tablet leaderboard tabs send only the filters for the selected ranking',as
   expect(game.status()).toBe(200);expect(new URL(game.url()).searchParams.has('scope')).toBe(false);
   await page.getByRole('button',{name:'Academic',exact:true}).click();
   await expect(page.getByRole('button',{name:'Monthly',exact:true})).toHaveCount(0);
+  const scope=page.getByRole('group',{name:'Academic scope'});
+  await expect(scope.getByRole('button')).toHaveText(['Campus-wide','Branch']);
+  await expect(page.getByRole('group',{name:'Semester',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Branch',exact:true}).click();
   const branch=page.waitForResponse(r=>new URL(r.url()).searchParams.get('branch')==='CE');
   await page.getByRole('button',{name:'CE',exact:true}).click();
-  expect((await branch).status()).toBe(200);
-  await page.getByRole('button',{name:'Academic year',exact:true}).click();
-  await page.getByRole('button',{name:'Year 2',exact:true}).click();
-  const semester=page.waitForResponse(r=>new URL(r.url()).searchParams.get('semester')==='2');
-  await page.getByRole('button',{name:'Semester 2',exact:true}).click();
-  const filter=await semester;
-  expect(filter.status()).toBe(200);expect(new URL(filter.url()).searchParams.get('year')).toBe('2');
+  const filtered=await branch;
+  expect(filtered.status()).toBe(200);
+  expect(new URL(filtered.url()).search).toBe('?branch=CE');
+  const campus=page.waitForResponse(r=>{
+    const url=new URL(r.url());
+    return url.pathname==='/api/leaderboards/academic'&&!url.search;
+  });
+  await scope.getByRole('button',{name:'Campus-wide',exact:true}).click();
+  expect((await campus).status()).toBe(200);
+  await expect(page.getByRole('group',{name:'Branch',exact:true})).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
