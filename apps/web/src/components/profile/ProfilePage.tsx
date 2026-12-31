@@ -4,6 +4,8 @@ import { profileApi, type OwnProfile, type PublicProfile } from '../../services/
 import FriendControls from '../friends/FriendControls';
 import ProfileFriends from './ProfileFriends';
 import FlairBadge from './FlairBadge';
+import AcademicConsent from './AcademicConsent';
+import './academicRankings.css';
 
 export default function ProfilePage() {
   const { pathname } = useLocation();
@@ -51,8 +53,9 @@ export default function ProfilePage() {
   if (!profile) return <section className="page-wrap profile-page"><h1>Profile not found</h1></section>;
   const own = profile as OwnProfile;
   const campusHead=profile.flair==='Campus Head';
-  return <section className="page-wrap profile-page"><div className="profile-heading"><div><span className="eyebrow">CAMPUS PROFILE</span><h1>{profile.visibleName || 'Student'}</h1><FlairBadge flair={profile.flair}/><p>{campusHead?'College account':<>{profile.branch?.toUpperCase() || 'Branch pending'} · Admission {profile.admissionYear ?? 'pending'} · Academic year {profile.academicYear ?? 'pending verification'}{profile.division ? ` · Division ${profile.division}` : ''}</>}</p></div>{mine && <Link to={`/profile/${profile.id}`}>Public view</Link>}</div>
+  return <section className="page-wrap profile-page"><div className="profile-heading"><div><span className="eyebrow">CAMPUS PROFILE</span><h1>{profile.visibleName || 'Student'}</h1><FlairBadge flair={profile.flair}/>{profile.campusElite&&<FlairBadge flair="Campus Elite"/>}<p>{campusHead?'College account':<>{profile.branch?.toUpperCase() || 'Branch pending'} · Admission {profile.admissionYear ?? 'pending'} · Academic year {profile.academicYear ?? 'pending verification'}{profile.division ? ` · Division ${profile.division}` : ''}</>}</p></div>{mine && <Link to={`/profile/${profile.id}`}>Public view</Link>}</div>
     <div className="profile-card"><img src={profile.avatarUrl || '/favicon.ico'} alt="Profile avatar" className="profile-avatar"/><div><p>@{profile.username}</p><p>{profile.bio || 'No biography yet.'}</p><p><strong>Interests:</strong> {profile.interests.length ? profile.interests.join(', ') : 'None added'}</p><p><strong>Skills:</strong> {profile.skills.length ? profile.skills.join(', ') : 'None added'}</p>{typeof profile.latestSgpa === 'number' && typeof profile.latestSgpaSemester === 'number' && <p><strong>Semester {profile.latestSgpaSemester} SGPA:</strong> {profile.latestSgpa.toFixed(2)} <small>(self-reported)</small></p>}</div></div>{!mine&&<FriendControls userId={profile.id}/>}<ProfileFriends userId={profile.id} mine={mine}/>
+    {mine && !campusHead && <AcademicConsent currentSgpa={profile.latestSgpa} currentSemester={profile.latestSgpaSemester}/>}
     {mine && <form className="profile-form" onSubmit={save}><h2>Edit profile</h2><p>Real name, college email, role and avatar are read-only.</p><p><strong>Real name:</strong> {own.name || 'Not set'} · <strong>Email:</strong> {own.email}</p>
       <label>Visible name<input value={visibleName} onChange={event => setVisibleName(event.target.value)} minLength={3} maxLength={20} required/></label>
       {!campusHead&&<label>Division<input value={division} onChange={event => setDivision(event.target.value)} maxLength={40}/></label>}

@@ -5,7 +5,7 @@ const mailbox = process.env.TEST_MAILPIT_BASE;
 test.skip(!password || !mailbox, 'Requires the isolated Mailpit stack and its Guild Master password');
 test.use({trace:'off',screenshot:'off',video:'off'});
 
-test('Guild Master signs in and loads each dashboard section against PostgreSQL', async ({ page, request }) => {
+test('Guild Master signs in and loads each dashboard section against PostgreSQL', async ({ page, request, browser, baseURL }) => {
   const email = 'guild3935@gmail.com';
   const latest = async () => {
     const response = await request.get(`${mailbox}/view/latest.txt?query=to:${email}`);
@@ -31,7 +31,7 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
   await expect(page.getByRole('heading',{name:'Overview'})).toBeVisible();
   for (const [label,endpoint] of [
     ['Students','users'],['Reports','reports'],['Communities','communities'],['Games','games'],
-    ['Rooms','rooms'],['Matches & rankings','matches'],['Tournaments','tournaments'],
+    ['Rooms','rooms'],['Matches & rankings','matches'],['Tournaments','tournaments'],['Academic records','academic'],
     ['Platform settings','settings'],['Audit log','audit'],['Overview','overview']
   ]) {
     if ((page.viewportSize()?.width ?? 1280) < 800) await page.getByRole('button',{name:'Open menu'}).click();
@@ -70,6 +70,44 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
   expect(firstPage.hasMore).toBe(true);
   expect(firstPage.items[0].id).not.toBe(secondPage.items[0].id);
   const reason = 'Isolated Guild stabilization test';
+  expect((await request.patch('/api/profile/me',{headers:memberHeaders,data:{latestSgpa:9.14,latestSgpaSemester:4}})).status()).toBe(200);
+  expect((await request.patch('/api/academic/me/4/consent',{headers:memberHeaders,data:{consent:true}})).status()).toBe(200);
+  expect((await request.get('/api/admin/academic',{headers:headHeaders})).status()).toBe(403);
+  expect((await request.get('/api/leaderboards/academic',{headers:memberHeaders})).ok()).toBeTruthy();
+  if ((page.viewportSize()?.width ?? 1280)<800) await page.getByRole('button',{name:'Open menu'}).click();
+  await page.getByRole('button',{name:'Academic records',exact:true}).click();
+  const academicEntry=page.getByRole('row').filter({hasText:student});
+  await academicEntry.getByRole('button',{name:'Review',exact:true}).click();
+  const review=page.getByRole('dialog',{name:'Review academic record'});
+  await review.getByLabel('Supporting record reference').fill('Isolated registrar reference');
+  await review.getByLabel('Documented reason').fill(reason);
+  const submitted=page.waitForResponse(response=>response.request().method()==='PATCH'&&response.url().endsWith(`/academic/${member.user.id}/4`));
+  await review.getByRole('button',{name:'Confirm action'}).click();
+  expect((await submitted).status()).toBe(200);
+  expect((await request.post('/api/admin/academic/import',{headers,data:{reason,
+    csv:'student_email,semester,sgpa,record_reference\n'+student+',5,9.40,"Verified record, semester five"'}})).status()).toBe(200);
+  expect((await request.post('/api/admin/academic/import',{headers,data:{reason,
+    csv:'student_email,semester,sgpa,record_reference\n'+faculty+',5,9.99,Invalid staff record'}})).status()).toBe(400);
+  const phone=await browser.newContext({baseURL,viewport:{width:390,height:720},isMobile:true,hasTouch:true});
+  try{
+    const mobile=await phone.newPage();
+    await mobile.addInitScript(token=>localStorage.setItem('campus_session_token',token),member.token);
+    await mobile.goto('/leaderboards');
+    await expect(mobile.getByRole('heading',{name:'Academic Top 50'})).toBeVisible();
+    await expect(mobile.getByRole('cell',{name:'9.14',exact:true})).toBeVisible();
+    await expect(mobile.getByRole('cell',{name:'9.40',exact:true})).toHaveCount(0);
+    await mobile.goto('/profile/me');
+    const consent=mobile.getByRole('checkbox',{name:/share semester 4 sgpa/i});
+    await expect(consent).toBeChecked();
+    const [withdraw]=await Promise.all([
+      mobile.waitForResponse(response=>response.request().method()==='PATCH'&&response.url().endsWith('/academic/me/4/consent')),
+      consent.tap(),
+    ]);
+    expect(withdraw.status()).toBe(200);
+    await expect(consent).not.toBeChecked();
+    await mobile.goto('/leaderboards');
+    await expect(mobile.getByText('No verified academic records with consent match these filters.')).toBeVisible();
+  }finally{await phone.close();}
   const warning = await request.post(`/api/admin/users/${head.user.id}/action`,{headers,data:{action:'warn',reason}});
   expect(warning.status()).toBe(200);
   const history = await request.get(`/api/admin/users/${head.user.id}/history`,{headers});

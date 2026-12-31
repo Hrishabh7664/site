@@ -33,3 +33,7 @@ See [notifications.md](notifications.md) for notification types, preferences, an
 ## Tournaments
 
 See the [tournament registration, invitation and authorization contract](tournaments.md).
+
+## Academic rankings
+
+See the [academic review, consent and publication contract](academic-rankings.md#api).

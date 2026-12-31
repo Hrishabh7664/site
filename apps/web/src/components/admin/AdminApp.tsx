@@ -4,8 +4,8 @@ import {api,request,tokenKey} from '../../services/api';
 import './admin.css';
 
 type Row=Record<string,unknown>;
-type Page='overview'|'reports'|'users'|'games'|'rooms'|'matches'|'communities'|'tournaments'|'settings'|'audit';
-type Field={key:string;label:string;type?:'text'|'number'|'datetime-local'|'select';options?:string[];optional?:boolean};
+type Page='overview'|'reports'|'users'|'games'|'rooms'|'matches'|'communities'|'tournaments'|'academic'|'settings'|'audit';
+type Field={key:string;label:string;type?:'text'|'number'|'datetime-local'|'select'|'textarea';options?:string[];optional?:boolean};
 type Action={title:string;path:string;method:'POST'|'PATCH'|'DELETE';body:Row;fields?:Field[];confirm?:string;description?:string};
 const adminEmail='guild3935@gmail.com';
 const pages: {key:Page;label:string;icon:typeof Shield}[]=[
@@ -13,7 +13,7 @@ const pages: {key:Page;label:string;icon:typeof Shield}[]=[
   {key:'users',label:'Students',icon:Users},{key:'games',label:'Games',icon:Gamepad2},
   {key:'rooms',label:'Rooms',icon:Shield},{key:'matches',label:'Matches & rankings',icon:Trophy},
   {key:'communities',label:'Communities',icon:BookOpen},{key:'tournaments',label:'Tournaments',icon:Trophy},
-  {key:'settings',label:'Platform settings',icon:Settings},{key:'audit',label:'Audit log',icon:ShieldAlert}
+  {key:'academic',label:'Academic records',icon:BookOpen},{key:'settings',label:'Platform settings',icon:Settings},{key:'audit',label:'Audit log',icon:ShieldAlert}
 ];
 const str=(row:Row,key:string)=>String(row[key]??'');
 const date=(input:unknown)=>input?new Date(String(input)).toLocaleString():'-';
@@ -30,6 +30,7 @@ export default function AdminApp(){
   const [query,setQuery]=useState(''),[userStatus,setUserStatus]=useState('all'),[userRole,setUserRole]=useState('all');
   const [deleteType,setDeleteType]=useState('post'),[deleteId,setDeleteId]=useState('');
   const [userOffset,setUserOffset]=useState(0),[moreUsers,setMoreUsers]=useState(false);
+  const [academicStatus,setAcademicStatus]=useState('pending'),[academicOffset,setAcademicOffset]=useState(0),[moreAcademic,setMoreAcademic]=useState(false);
   const [reportStatus,setReportStatus]=useState('pending'),[reportSource,setReportSource]=useState('all');
   const [action,setAction]=useState<Action|null>(null),[form,setForm]=useState<Row>({});
   const [history,setHistory]=useState<{name:string;warnings:Row[];actions:Row[]}|null>(null);
@@ -43,7 +44,7 @@ export default function AdminApp(){
       overview:'/admin/overview',reports:`/admin/reports?status=${reportStatus}${reportSource==='all'?'':`&source=${reportSource}`}`,
       users:`/admin/users?q=${encodeURIComponent(query)}&status=${userStatus}&role=${userRole}&offset=${userOffset}`,
       games:'/admin/games',rooms:'/admin/rooms',matches:'/admin/matches',
-      communities:'/admin/communities',tournaments:'/admin/tournaments',settings:'/admin/settings',audit:'/admin/audit'
+      communities:'/admin/communities',tournaments:'/admin/tournaments',academic:`/admin/academic?status=${academicStatus}&offset=${academicOffset}`,settings:'/admin/settings',audit:'/admin/audit'
     };
     try{
       if(page==='overview'){
@@ -55,6 +56,7 @@ export default function AdminApp(){
           setRecords(result.items);
           setRecordsPage(page);
           if(page==='users')setMoreUsers(Boolean(result.hasMore));
+          if(page==='academic')setMoreAcademic(Boolean(result.hasMore));
         }
       }
     }catch(cause){
@@ -63,7 +65,7 @@ export default function AdminApp(){
       setRecords([]);setError(failure.message);
       if(failure.status===401||failure.status===403)setAuthorized(false);
     }finally{if(version===loadVersion.current)setBusy(false);}
-  },[page,query,userStatus,userRole,userOffset,reportStatus,reportSource]);
+  },[page,query,userStatus,userRole,userOffset,reportStatus,reportSource,academicStatus,academicOffset]);
   useEffect(()=>{void request('/admin/me').then(()=>setAuthorized(true)).catch(()=>setAuthorized(false));},[]);
   useEffect(()=>{if(authorized)void load();},[authorized,load]);
   async function login(event:FormEvent){
@@ -122,6 +124,7 @@ export default function AdminApp(){
       payload.rules={maxEntrants:Number(payload.maxEntrants),format:payload.format,notes:payload.notes};
       delete payload.maxEntrants;delete payload.format;delete payload.notes;
     }
+    if(action.path.startsWith('/admin/academic/')&&payload.recordReference==='')delete payload.recordReference;
     setBusy(true);setError('');
     try{
       const result=await request<Row>(action.path,{method:action.method,body:JSON.stringify(payload)});
@@ -182,6 +185,24 @@ export default function AdminApp(){
     {page==='matches'&&<><div className="admin-toolbar"><button onClick={()=>void showRanking()}>Review Slither leaderboard</button></div>{table(['Match','Game','Status','Reports','Rankings'],row=><><td>{str(row,'roomCode')}<small>{date(row.startedAt)}</small></td><td>{str(row,'gameId')}</td><td>{str(row,'status')}</td><td>{str(row,'reports')}</td><td><button onClick={()=>command(row.excluded?'Restore rankings':'Exclude suspicious match',`/admin/matches/${row.id}/exclusion`,'POST',{excluded:!row.excluded,reason:'',confirm:''},[],'UPDATE')}>{row.excluded?'Restore':'Exclude'}</button></td></>)}</>}
     {page==='communities'&&<><div className="admin-toolbar"><button className="admin-primary" onClick={()=>command('Create community','/admin/communities','POST',{slug:'',name:'',description:'',type:'custom',visibility:'public',rules:'',reason:''},[uuidField('slug','Slug'),uuidField('name','Name'),uuidField('description','Description'),{key:'type',label:'Type',type:'select',options:['custom','interest','technical']},{key:'visibility',label:'Visibility',type:'select',options:['public','private']},uuidField('rules','Rules')])}>Create community</button></div>{table(['Community','Type','Members','Status','Actions'],row=><><td><b>{str(row,'name')}</b><small>{str(row,'slug')}</small></td><td>{str(row,'type')}</td><td>{str(row,'members')}</td><td>{row.archivedAt?'Archived':'Active'}</td><td className="admin-actions"><button onClick={()=>command('Edit community',`/admin/communities/${row.id}`,'PATCH',{name:row.name,description:row.description??'',rules:row.rules??'',visibility:row.visibility,reason:''},[uuidField('name','Name'),uuidField('description','Description'),uuidField('rules','Rules'),{key:'visibility',label:'Visibility',type:'select',options:['public','private']}])}>Edit</button><button onClick={()=>command(row.archivedAt?'Restore community':'Archive community',`/admin/communities/${row.id}/archive`,'POST',{archived:!row.archivedAt,reason:'',confirm:''},[],'ARCHIVE')}>{row.archivedAt?'Restore':'Archive'}</button><button onClick={()=>command('Set community moderator',`/admin/communities/${row.id}/moderator`,'POST',{userId:'',role:'moderator',reason:''},[uuidField('userId','Member user ID'),{key:'role',label:'Role',type:'select',options:['member','moderator','admin']}])}>Moderator</button>{row.slug === 'tech-hub' && <button onClick={()=>command('Manage Tech Club membership',`/admin/communities/${row.id}/tech-membership`,'POST',{userId:'',decision:'grant',reason:''},[uuidField('userId','Account ID'),{key:'decision',label:'Membership',type:'select',options:['grant','revoke']}])}>Manage membership</button>}{['branch','year','division'].includes(str(row,'type'))&&<button onClick={()=>command('Set academic eligibility',`/admin/communities/${row.id}/eligibility`,'POST',{userId:'',decision:'allow',reason:''},[uuidField('userId','Student user ID'),{key:'decision',label:'Decision',type:'select',options:['allow','deny']}])}>Eligibility</button>}<button onClick={()=>command('Pin announcement',`/admin/communities/${row.id}/pin`,'POST',{postId:'',pinned:true,reason:''},[uuidField('postId','Community post ID'),{key:'pinned',label:'Pin',type:'select',options:['true','false']}])}>Pin</button></td></>)}</>}
     {page==='tournaments'&&<><div className="admin-toolbar"><button className="admin-primary" onClick={()=>command('Schedule tournament','/admin/tournaments','POST',{title:'',gameId:'slither',startsAt:'',registrationDeadline:'',scope:'college',branch:'',teamSize:1,maxEntrants:16,format:'single_elimination',notes:'',reason:''},[uuidField('title','Title'),{key:'gameId',label:'Game',type:'select',options:['slither','paperio','chess','tankwars']},{key:'startsAt',label:'Start time',type:'datetime-local'},{key:'registrationDeadline',label:'Registration deadline',type:'datetime-local',optional:true},{key:'scope',label:'Audience',type:'select',options:['college','branch']},{key:'branch',label:'Branch code for branch tournaments',optional:true},{key:'teamSize',label:'Players per entry',type:'number'},{key:'maxEntrants',label:'Max entries',type:'number'},{key:'format',label:'Format',type:'select',options:['single_elimination','round_robin']},uuidField('notes','Rules and notes')])}>Schedule tournament</button></div>{table(['Tournament','Game','Audience','Start','Players','Status','Action'],row=><><td>{str(row,'title')}</td><td>{str(row,'gameId')}</td><td>{str(row,'scope')}{row.branch?' / '+String(row.branch):''}</td><td>{date(row.startsAt)}</td><td>{str(row,'entries')}</td><td>{str(row,'status')}</td><td>{['scheduled','open'].includes(str(row,'status'))&&<button onClick={()=>command('Update tournament',`/admin/tournaments/${row.id}`,'PATCH',{status:'open',reason:'',confirm:''},[{key:'status',label:'Status',type:'select',options:['scheduled','open','cancelled']}] ,'UPDATE')}>Update</button>}{str(row,'status')==='running'&&<button onClick={()=>command('Cancel tournament',`/admin/tournaments/${row.id}`,'PATCH',{status:'cancelled',reason:'',confirm:''},[],'UPDATE')}>Cancel</button>}{str(row,'status')==='open'&&<button onClick={()=>command('Generate bracket',`/tournaments/${row.id}/bracket`,'POST',{reason:''})}>Generate bracket</button>}<a href={`/gaming?tournament=${row.id}`}>View</a></td></>)}</>}
+    {page==='academic'&&<>
+      <div className="admin-toolbar">
+        <label>Review status<select value={academicStatus} onChange={event=>{setAcademicStatus(event.target.value);setAcademicOffset(0);}}>
+          {['pending','verified','rejected','all'].map(status=><option key={status}>{status}</option>)}
+        </select></label>
+        <button className="admin-primary" onClick={()=>command('Import authorized academic records','/admin/academic/import','POST',
+          {csv:'',reason:''},[{key:'csv',label:'CSV with student_email,semester,sgpa,record_reference',type:'textarea'}])}>Import CSV</button>
+      </div>
+      {table(['Student','Semester','SGPA','Review','Consent','Action'],row=><>
+        <td><b>{str(row,'visibleName')}</b><small>{str(row,'email')}</small></td><td>{str(row,'semester')}</td>
+        <td>{str(row,'sgpa')}</td><td>{str(row,'status')}</td><td>{row.rankingConsent?'Granted':'Withheld'}</td>
+        <td><button onClick={()=>command('Review academic record','/admin/academic/'+row.userId+'/'+row.semester,'PATCH',
+          {decision:'verified',expectedSgpa:Number(row.sgpa),recordReference:str(row,'recordReference'),reason:''},
+          [{key:'decision',label:'Decision',type:'select',options:['verified','rejected']},{key:'recordReference',label:'Supporting record reference',optional:true}])}>Review</button></td>
+      </>)}
+      <div className="admin-toolbar"><button disabled={academicOffset===0||busy} onClick={()=>setAcademicOffset(value=>Math.max(0,value-50))}>Previous</button>
+        <button disabled={!moreAcademic||busy} onClick={()=>setAcademicOffset(value=>value+50)}>Next</button></div>
+    </>}
     {page==='settings'&&recordsPage===page&&!busy&&<div className="admin-grid">{records.map(row=><article className="admin-card" key={str(row,'key')}><h2>{str(row,'key').replaceAll('_',' ')}</h2><p>{typeof row.value==='boolean'?(row.value?'Enabled':'Disabled'):String(row.value)}</p><button onClick={()=>command('Update '+str(row,'key'),`/admin/settings/${row.key}`,'PATCH',{value:row.value,reason:''},[{key:'value',label:'Value',type:typeof row.value==='boolean'?'select':typeof row.value==='number'?'number':'text',options:typeof row.value==='boolean'?['true','false']:undefined}])}>Configure</button></article>)}</div>}
     {page==='audit'&&table(['When','Action','Target','Reason'],row=><><td>{date(row.createdAt)}</td><td>{str(row,'action')}</td><td>{str(row,'targetType')} / {str(row,'targetId')}</td><td>{str(row,'reason')}</td></>)}
     {page==='users'&&recordsPage===page&&!busy&&!error&&(userOffset>0||moreUsers)&&<nav className="admin-toolbar" aria-label="Student pages"><button disabled={userOffset===0} onClick={()=>setUserOffset(value=>value-50)}>Previous</button><span>Page {userOffset/50+1}</span><button disabled={!moreUsers} onClick={()=>setUserOffset(value=>value+50)}>Next</button></nav>}
@@ -189,6 +210,6 @@ export default function AdminApp(){
     </main></div>
     {history&&<div className="admin-overlay"><div className="admin-dialog" role="dialog" aria-modal="true" aria-label="Moderation history"><button className="admin-dialog-close" onClick={()=>setHistory(null)} aria-label="Close history"><X size={19}/></button><h2>Moderation history: {history.name}</h2><h3>Warnings</h3>{history.warnings.length?history.warnings.map((item,index)=><p key={index}>{date(item.createdAt)}: {str(item,'reason')}</p>):<p>No warnings.</p>}<h3>Actions</h3>{history.actions.length?history.actions.map((item,index)=><p key={index}>{date(item.createdAt)}: {str(item,'action')} - {str(item,'reason')}</p>):<p>No actions.</p>}</div></div>}
     {ranking&&<div className="admin-overlay"><div className="admin-dialog" role="dialog" aria-modal="true" aria-label="Leaderboard"><button className="admin-dialog-close" onClick={()=>setRanking(null)} aria-label="Close leaderboard"><X size={19}/></button><h2>Slither leaderboard</h2>{ranking.map((row,index)=><p key={str(row,'id')}>{index+1}. {str(row,'visibleName')} - {str(row,'wins')} wins, {str(row,'score')} points</p>)}</div></div>}
-    {action&&<div className="admin-overlay"><div className="admin-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title"><button className="admin-dialog-close" onClick={()=>setAction(null)} aria-label="Close dialog"><X size={19}/></button><h2 id="admin-dialog-title"><AlertTriangle size={20}/>{action.title}</h2>{action.description&&<p>{action.description}</p>}<form onSubmit={submit}>{action.fields?.map(field=><label key={field.key}>{field.label}{field.type==='select'?<select value={String(form[field.key]??'')} onChange={event=>change(field.key,event.target.value,field.type)}>{field.options?.map(option=><option key={option} value={option}>{option.replaceAll('_',' ')||'Select a reason'}</option>)}</select>:<input type={field.type??'text'} value={String(form[field.key]??'')} required={!field.optional} onChange={event=>change(field.key,event.target.value,field.type)}/>}</label>)}{error&&<div className="admin-error" role="alert">{error}</div>}<div className="admin-dialog-actions"><button type="button" onClick={()=>setAction(null)}>Cancel</button><button className="admin-primary" disabled={busy}>{busy?'Saving...':'Confirm action'}</button></div></form></div></div>}
+    {action&&<div className="admin-overlay"><div className="admin-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title"><button className="admin-dialog-close" onClick={()=>setAction(null)} aria-label="Close dialog"><X size={19}/></button><h2 id="admin-dialog-title"><AlertTriangle size={20}/>{action.title}</h2>{action.description&&<p>{action.description}</p>}<form onSubmit={submit}>{action.fields?.map(field=><label key={field.key}>{field.label}{field.type==='select'?<select value={String(form[field.key]??'')} onChange={event=>change(field.key,event.target.value,field.type)}>{field.options?.map(option=><option key={option} value={option}>{option.replaceAll('_',' ')||'Select a reason'}</option>)}</select>:field.type==='textarea'?<textarea value={String(form[field.key]??'')} required={!field.optional} onChange={event=>change(field.key,event.target.value,field.type)}/>:<input type={field.type??'text'} value={String(form[field.key]??'')} required={!field.optional} onChange={event=>change(field.key,event.target.value,field.type)}/>}</label>)}{error&&<div className="admin-error" role="alert">{error}</div>}<div className="admin-dialog-actions"><button type="button" onClick={()=>setAction(null)}>Cancel</button><button className="admin-primary" disabled={busy}>{busy?'Saving...':'Confirm action'}</button></div></form></div></div>}
   </div>;
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from './lib/router';
 import { Activity, BookOpen, ChevronDown, ChevronRight, Gamepad2, Heart, Home, LogOut, Menu, MessageCircle, Sparkles, Trophy, Users, X } from 'lucide-react';
 import { useSectionTheme } from './theme/ThemeContext';
@@ -14,6 +14,7 @@ import { connectSocket } from './services/socket';
 import './theme/arcade.css';
 import { sectionThemes, type SectionKey } from './theme/sectionThemes';
 
+const AcademicRankings=lazy(()=>import('./components/profile/AcademicRankings'));
 const ProfilePage=lazy(()=>import('./components/profile/ProfilePage'));
 const AdminApp=lazy(()=>import('./components/admin/AdminApp'));
 const CommunityPage=lazy(()=>import('./components/community/CommunityPage'));
@@ -47,7 +48,6 @@ function Shell(){
  <aside className="sidebar"><div className="side-caption">YOUR CAMPUS</div><nav>{navItems.map(({key,path,icon:Icon,label})=><NavLink key={key} to={path} className={({isActive})=>`nav-item ${isActive?'active':''}`}><Icon size={18}/><span>{label}</span>{key==='personal'&&unreadMessages>0&&<b className="nav-count">{unreadMessages}</b>}</NavLink>)}<NavLink to="/discovery" className="nav-item"><Sparkles size={18}/><span>Discover students</span></NavLink></nav></aside>
  <main className="main-content"><SocialErrorBoundary key={location.pathname}><Suspense fallback={<div className="social-loading" role="status">Loading section...</div>}>{renderPage(location.pathname)}</Suspense></SocialErrorBoundary></main><nav className="mobile-nav">{navItems.slice(0,4).map(({key,path,icon:Icon,label})=><NavLink key={key} to={path} className={({isActive})=>isActive?'active':''}><Icon size={19}/><span>{label}</span></NavLink>)}<button className={more?'active':''} onClick={()=>setMore(!more)}><Menu size={19}/><span>More</span></button></nav>{more&&<div className="more-sheet"><div className="sheet-handle"/><Link to="/profile/me" onClick={()=>setMore(false)}>My profile<ChevronRight size={15}/></Link><Link to="/search" onClick={()=>setMore(false)}>Search students<ChevronRight size={15}/></Link><Link to="/discovery" onClick={()=>setMore(false)}>Discover students<ChevronRight size={15}/></Link>{navItems.slice(4).map(({key,path,icon:Icon,label})=><Link key={key} to={path} onClick={()=>setMore(false)}><Icon size={17}/>{label}<ChevronRight size={15}/></Link>)}<button onClick={()=>{signOutArcade();setSignedIn(false);navigate('/');}}>Sign out <LogOut size={16}/></button></div>}</div>;
 }
-function PageHeading({eyebrow,title,description,action}:{eyebrow:string;title:string;description:string;action?:ReactNode}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>}
 function LegacyFriendsRedirect(){const navigate=useNavigate();useEffect(()=>navigate('/profile/me'),[]);return <div className="page-wrap" role="status">Opening your profile...</div>;}
 function Feed(){return <FeedPage/>;}
 function Personal(){return <MessagesPage/>;}
@@ -55,7 +55,7 @@ function Gaming(){return <GamingLobby/>}
 function Confessions(){return <ConfessionsPage/>;}
 function CollegeCorner(){return <CollegeCornerPage/>;}
 function TechClub(){return <TechHubPage/>;}
-function Leaderboards(){return <div className="page-wrap leaderboard-page"><PageHeading eyebrow="CAMPUS RANKINGS" title="Leaderboards" description="Verified campus rankings will appear here when available."/><section className="social-empty">No verified rankings are available yet.</section></div>}
+function Leaderboards(){return <AcademicRankings/>;}
 function renderPage(path:string){if(path.startsWith('/personal/'))return <MessagesPage/>;if(path==='/friends')return <LegacyFriendsRedirect/>;if(path==='/discovery')return <DiscoveryPage/>;if(path==='/search')return <section className="page-wrap student-search-page"><h1>Search students</h1><ProfileSearch/></section>;if(path.startsWith('/profile/'))return <ProfilePage/>;if(path==='/communities'||path.startsWith('/communities/'))return <CommunityPage/>;const key=titleByPath[path]??'feed';switch(key){case 'feed':return <Feed/>;case 'personal':return <Personal/>;case 'gaming':return <Gaming/>;case 'confessions':return <Confessions/>;case 'college-corner':return <CollegeCorner/>;case 'tech-club':return <TechClub/>;case 'leaderboards':return <Leaderboards/>;}}
 function App(){return window.location.pathname.startsWith('/admin')?<Suspense fallback={<div role="status">Loading administration...</div>}><AdminApp/></Suspense>:<Shell/>}
 export default App;

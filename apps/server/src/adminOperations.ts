@@ -7,12 +7,14 @@ import {gameList,closeWaitingRoom} from './services/roomService.js';
 import {autoJoinDefaults,invalidateAcademicMemberships} from './services/communityService.js';
 import {lockGamingRankings,updateGamingRankings} from './gamingRankings.js';
 import {insertTournament,tournamentDefinition,validTournamentSchedule} from './tournaments.js';
+import {academicAdminRoutes} from './academic.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
 const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
 const actor=(request:FastifyRequest)=>String((request as FastifyRequest & {adminId:string}).adminId);
 export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
   app.addHook('preHandler',async(request,reply)=>{const account=await guildMaster(app,request,reply);if(account)(request as FastifyRequest & {adminId:string}).adminId=account.id;});
+  academicAdminRoutes(app);
   app.get('/games',async()=>{const found=await pool.query('SELECT game_id,enabled,competitive_enabled,updated_at AS "updatedAt" FROM game_controls');return {items:gameList.map(game=>({...game,...found.rows.find(row=>row.game_id===game.id)}))};});
   app.patch('/games/:id',async(request,reply)=>{
     const id=String((request.params as {id:string}).id),body=z.object({enabled:z.boolean().optional(),competitiveEnabled:z.boolean().optional(),reason}).strict().safeParse(request.body);

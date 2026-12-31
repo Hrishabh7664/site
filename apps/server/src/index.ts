@@ -24,6 +24,7 @@ import { drainMediaCleanup } from "./services/mediaCleanup.js";
 import { recordAbandonedMatch, recordMatchResult, ResultError, interruptFailedMatches } from "./gameResults.js";
 import { gamingRankingRoutes } from './gamingRankings.js';
 import { canWatchTournament, tournamentRoutes } from './tournaments.js';
+import { academicRoutes } from './academic.js';
 import { BracketError, reviewTournamentDeadlines, setBracketIO } from './tournamentBrackets.js';
 import { Server } from "socket.io";
 import { z } from "zod";
@@ -60,6 +61,7 @@ const createSchema=z.object({gameId:z.string(),map:z.string().min(1).max(40),mod
 app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.ping();r=true;}catch{} try{await pool.query("SELECT 1");d=true;}catch{} return reply.code(r&&d?200:503).send({ok:r&&d,redis:r,db:d});});
 app.get("/api/games",async()=>availableGames());
 gamingRankingRoutes(app);
+academicRoutes(app);
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
 app.get('/api/chess/current',auth,async(req:AuthRequest)=>{
   const code=await redis.get(`userRoom:${req.player.id}`);

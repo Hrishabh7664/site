@@ -27,3 +27,5 @@ On December 23, 2026, an empty scratch database applied all seven migrations and
 ## Arcade ranking data
 
 Migration `0033_gaming_rankings` adds the trusted-result view, a result revision and persisted Chess Elo. See [database and caching behavior](gaming-rankings.md#database-and-caching).
+
+Migration `0036_academic_records` stores semester grades, reviews and student consent. Existing profile entries start pending and opt out by default. Campus Elite is computed from current eligible college-wide academic rankings.

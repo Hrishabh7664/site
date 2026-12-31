@@ -1,0 +1,11 @@
+.academic-rankings header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.academic-rankings :is(input,select,button) { background:var(--chrome); color:var(--ink); border:1px solid var(--line); border-radius:8px; min-height:40px; padding:7px 10px; }
+.academic-filters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-bottom:16px; }
+.academic-filters label { display:grid; gap:5px; }
+.academic-filters :is(input,select) { min-width:0; }
+.academic-table { overflow:auto; margin-top:16px; }
+.academic-table table { border-collapse:collapse; width:100%; white-space:nowrap; text-align:left; }
+.academic-table :is(th,td) { border-bottom:1px solid var(--line); padding:9px; }
+.academic-consent.profile-card { display:block; margin-block:16px; }
+.academic-consent .profile-check { display:flex; align-items:center; gap:7px; margin-block:8px; }
+@media(max-width:600px) { .academic-filters { grid-template-columns:1fr; } }

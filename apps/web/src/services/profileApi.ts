@@ -3,7 +3,7 @@ import { request } from './api';
 export type PublicProfile = {
   id: string; username:string; visibleName: string | null; avatarUrl: string | null; flair:string|null; branch: string | null;
   admissionYear: number | null; academicYear: number | null; division: string | null; bio: string | null;
-  latestSgpa: number | null; latestSgpaSemester: number | null;
+  campusElite?: boolean; latestSgpa: number | null; latestSgpaSemester: number | null;
   interests: string[]; skills: string[];
 };
 export type OwnProfile = PublicProfile & {

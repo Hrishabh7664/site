@@ -18,6 +18,7 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | Friendships | verified locally | `apps/server/src/socialGraph.ts`, `apps/server/migrations/0009_social_graph.sql`, `apps/web/src/components/friends/` |
 | Conversations | verified locally | `apps/server/src/messaging.ts`, `apps/server/migrations/0010_messaging.sql`, `apps/web/src/components/messages/` |
 | Gaming leaderboards | implemented | [Guild Arcade rankings](docs/gaming-rankings.md), trusted result aggregation and persisted Chess Elo |
+| Academic leaderboards | implemented | [Verified academic rankings](docs/academic-rankings.md) with student consent and a college-wide Top 50 |
 | Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |
 | Dedicated game server | verified locally for four game transports and simulations, two routed instances, and transactional result persistence | `apps/game-server/src/`, `apps/server/src/gameResults.ts`, `apps/server/migrations/0018_game_matches.sql` |
 | Tournaments | implemented | [Scoped scheduling, individual and team registration, single-elimination brackets and trusted advancement](docs/tournaments.md) |
