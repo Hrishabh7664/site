@@ -88,6 +88,7 @@ app.addHook('preHandler',async(request,reply)=>{
 authRoutes(app); adminAuthRoutes(app); await app.register(adminRoutes,{prefix:'/api/admin'});await app.register(adminOperations,{prefix:'/api/admin'}); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
 const io = new Server(app.server, {
   cors: { origin: publicOrigin ?? true },
+  maxHttpBufferSize: 32 * 1024,
   allowRequest: (request, callback) => {
     const origin = request.headers.origin;
     callback(null, !publicOrigin || !origin || origin === publicOrigin);
@@ -138,6 +139,10 @@ app.get("/api/internal/metrics", async (request, reply) => {
     eventLoopUtilization: performance.eventLoopUtilization().utilization,
     sockets: io.engine.clientsCount,
     pool: { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount },
+    mediaJobs: (await pool.query(`SELECT count(*)::int AS pending,
+      count(*) FILTER (WHERE attempts>0)::int AS attempted,
+      coalesce(extract(epoch FROM now()-min(created_at)),0)::float8 AS "oldestSeconds"
+      FROM media_cleanup_jobs`)).rows[0],
     requests: Object.fromEntries(requestMetrics),
   };
 });
@@ -232,6 +237,10 @@ app.setErrorHandler((error, request, reply) => {
 await redis.del('presence:users','presence:arcade');
 await recoverWaitingRoomDeadlines();
 const userSockets=new Map<string,Set<string>>(),arcadeSockets=new Map<string,Set<string>>(); let presenceTimer:NodeJS.Timeout|undefined;
+const conversationEvent = z.object({ conversationId: z.string().uuid() });
+const roomEvent = z.object({ code: z.string().trim().min(4).max(12) });
+const messageErrors = new Set(['CONVERSATION_FORBIDDEN', 'MESSAGE_REQUEST_PENDING',
+  'INVALID_MESSAGE', 'INVALID_GAME_INVITE', 'INVALID_ATTACHMENT', 'INVALID_REPLY']);
 async function broadcastPresence(){clearTimeout(presenceTimer);presenceTimer=setTimeout(()=>{void presenceSnapshot().then(value=>io.emit('presence:update',value)).catch(()=>{});},500);}
 const roomUpdates=redis.duplicate();
 roomUpdates.on('message',(_channel,raw)=>{
@@ -288,11 +297,44 @@ io.on("connection",socket=>{const user=socket.data.user as PlayerSummary;socket.
      if(await canWatchTournament(user.id,id))await socket.join(`tournament:${String(id)}`);
    }catch{app.log.warn('Tournament subscription failed');}
  });
- socket.on("conversation:subscribe",async({conversationId}:{conversationId:string},ack?: (value:unknown)=>void)=>{const member=await membership(String(conversationId),user.id);if(!member||member.requestStatus){ack?.({ok:false,error:"CONVERSATION_FORBIDDEN"});return;}socket.join(`conversation:${conversationId}`);ack?.({ok:true});});
- socket.on("conversation:unsubscribe",({conversationId}:{conversationId:string})=>socket.leave(`conversation:${String(conversationId)}`));
- socket.on("message:send",async({conversationId,message}:{conversationId:string;message:unknown},ack?: (value:unknown)=>void)=>{try{if(!(await setting('messaging_enabled'))){ack?.({ok:false,error:'MESSAGING_DISABLED'});return;}const created=await createMessage(String(conversationId),user.id,message);ack?.({ok:true,message:created});}catch(cause){ack?.({ok:false,error:(cause as Error).message});}});
- socket.on("message:typing",async({conversationId,active}:{conversationId:string;active:boolean},ack?: (value:unknown)=>void)=>{const ok=await emitTyping(String(conversationId),user.id,active===true);ack?.({ok});});
- socket.on("room:subscribe",async({code}:{code:string})=>{const room=await getRoom(String(code).toUpperCase());if(!room?.players.some(p=>p.id===user.id))return;socket.join(`room:${room.code}`);socket.emit("room:state",room);});socket.on("room:unsubscribe",({code}:{code:string})=>socket.leave(`room:${String(code).toUpperCase()}`));
+ function event<Payload>(name: string, schema: z.ZodType<Payload>, handle: (payload: Payload) => unknown) {
+   socket.on(name, (raw: unknown, ack: unknown) => {
+     const reply = typeof ack === 'function' ? ack : () => {};
+     const parsed = schema.safeParse(raw);
+     if (!parsed.success) {
+       reply({ ok: false, error: 'INVALID_REQUEST' });
+       return;
+     }
+     void Promise.resolve().then(() => handle(parsed.data))
+       .then(result => { if (result !== undefined) reply(result); })
+       .catch((cause: unknown) => {
+         const code = cause instanceof Error && messageErrors.has(cause.message) ? cause.message : 'INTERNAL_ERROR';
+         if (code === 'INTERNAL_ERROR') app.log.warn({ event: name }, 'Socket event failed');
+         reply({ ok: false, error: code });
+       });
+   });
+ }
+ event('conversation:subscribe', conversationEvent, async ({ conversationId }) => {
+   const member = await membership(conversationId, user.id);
+   if (!member || member.requestStatus) return { ok: false, error: 'CONVERSATION_FORBIDDEN' };
+   await socket.join(`conversation:${conversationId}`);
+   return { ok: true };
+ });
+ event('conversation:unsubscribe', conversationEvent, ({ conversationId }) => socket.leave(`conversation:${conversationId}`));
+ event('message:send', conversationEvent.extend({ message: z.unknown() }), async ({ conversationId, message }) => {
+   if (!(await setting('messaging_enabled'))) return { ok: false, error: 'MESSAGING_DISABLED' };
+   return { ok: true, message: await createMessage(conversationId, user.id, message) };
+ });
+ event('message:typing', conversationEvent.extend({ active: z.boolean() }), async ({ conversationId, active }) => ({
+   ok: await emitTyping(conversationId, user.id, active),
+ }));
+ event('room:subscribe', roomEvent, async ({ code }) => {
+   const room = await getRoom(code.toUpperCase());
+   if (!room?.players.some(player => player.id === user.id)) return;
+   await socket.join(`room:${room.code}`);
+   socket.emit('room:state', room);
+ });
+ event('room:unsubscribe', roomEvent, ({ code }) => socket.leave(`room:${code.toUpperCase()}`));
  socket.on("disconnect",async()=>{
    const current=userSockets.get(user.id);current?.delete(socket.id);
    const arcadeLeave=leaveArcade(user.id,socket.id);
@@ -306,11 +348,20 @@ io.on("connection",socket=>{const user=socket.data.user as PlayerSummary;socket.
  });
 });
 const presenceInterval=setInterval(()=>{void broadcastPresence();},5000);presenceInterval.unref();app.addHook('onClose',async()=>{clearInterval(presenceInterval);clearTimeout(presenceTimer);});
-const cleanupTimer=setInterval(()=>{void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));},60*60*1000);
+const cleanupTimer=setInterval(()=>{void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));},60_000);
 cleanupTimer.unref();app.addHook('onClose',async()=>clearInterval(cleanupTimer));
 const matchCleanupTimer=setInterval(()=>{void interruptFailedMatches().catch(()=>app.log.error("Match failure cleanup failed"));},15000);matchCleanupTimer.unref();app.addHook("onClose",async()=>clearInterval(matchCleanupTimer));
 const tournamentTimer=setInterval(()=>{void reviewTournamentDeadlines().catch(()=>app.log.error('Tournament deadline review failed'));},30000);
 tournamentTimer.unref();app.addHook('onClose',async()=>clearInterval(tournamentTimer));
+const sessionCleanup = setInterval(() => {
+  void pool.query(`WITH expired AS (
+    SELECT id FROM user_sessions WHERE expires_at < now()-interval '30 days'
+    ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+  ) DELETE FROM user_sessions s USING expired WHERE s.id=expired.id`)
+    .catch(() => app.log.warn("Expired session cleanup will retry"));
+}, 60 * 60_000);
+sessionCleanup.unref();
+app.addHook("onClose", async () => clearInterval(sessionCleanup));
 pool.on("error", () => app.log.warn("Idle PostgreSQL connection failed"));
 redis.on("error", () => app.log.warn("Redis connection failed"));
 let stopping = false;

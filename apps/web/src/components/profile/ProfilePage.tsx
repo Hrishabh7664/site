@@ -5,6 +5,7 @@ import FriendControls from '../friends/FriendControls';
 import ProfileFriends from './ProfileFriends';
 import FlairBadge from './FlairBadge';
 import AcademicConsent from './AcademicConsent';
+import ProfileDataExport from './ProfileDataExport';
 import './academicRankings.css';
 
 export default function ProfilePage() {
@@ -69,5 +70,6 @@ export default function ProfilePage() {
       {error && <p role="alert">{error}</p>}{success && <p role="status">{success}</p>}
       <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button>
     </form>}
+    {mine && <ProfileDataExport/>}
   </section>;
 }

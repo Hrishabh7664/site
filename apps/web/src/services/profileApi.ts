@@ -12,9 +12,15 @@ export type OwnProfile = PublicProfile & {
 };
 export type ProfilePatch = Partial<Pick<OwnProfile, 'visibleName' | 'division' | 'bio' | 'interests' | 'skills' | 'latestSgpa' | 'latestSgpaSemester' | 'privacyProfile' | 'discoverByName'>>;
 export type SearchProfile = Pick<PublicProfile, 'id' | 'visibleName' | 'flair' | 'branch' | 'admissionYear' | 'avatarUrl'>;
+export type ProfileExportSection = 'profile' | 'posts' | 'comments' | 'messages';
 
 export const profileApi = {
   me: () => request<OwnProfile>('/profile/me'),
+  exportPage: (section: ProfileExportSection, after?: string) => {
+    const query = new URLSearchParams({ section });
+    if (after) query.set('after', after);
+    return request<{ version: 1; section: ProfileExportSection; nextCursor: string | null }>(`/profile/me/export?${query}`);
+  },
   get: (id: string) => request<PublicProfile>(`/profile/${encodeURIComponent(id)}`),
   update: (body: ProfilePatch) => request<OwnProfile>('/profile/me', { method: 'PATCH', body: JSON.stringify(body) }),
   search: (q: string, signal?: AbortSignal) => request<{ items: SearchProfile[] }>(`/profile/search?q=${encodeURIComponent(q)}`, { signal })

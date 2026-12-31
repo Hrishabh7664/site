@@ -24,6 +24,19 @@ test('multiple sockets count one student and arcade presence clears on disconnec
     await pool.query("INSERT INTO user_sessions(id,user_id,family_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,'test',now()+interval '1 hour')",[sessionId,id,randomUUID()]);
     const token=app.jwt.sign({id,jti:sessionId}),baseline=await snapshot(token);
     sockets.push(await connect(token));sockets.push(await connect(token));
+    const invalidEvent = new Promise((resolve, reject) => {
+      const listener = event => {
+        const packet = String(event.data);
+        if (!packet.startsWith('431')) return;
+        clearTimeout(timeout);
+        sockets[0].removeEventListener('message', listener);
+        resolve(JSON.parse(packet.slice(3)));
+      };
+      const timeout = setTimeout(() => reject(Error('Socket acknowledgement timed out')), 3000);
+      sockets[0].addEventListener('message', listener);
+    });
+    sockets[0].send('421["conversation:subscribe",null]');
+    assert.deepEqual(await invalidEvent, [{ ok: false, error: 'INVALID_REQUEST' }]);
     await until(()=>snapshot(token),value=>value.totalOnline===baseline.totalOnline+1);
     for(const ws of sockets)ws.send('42["arcade:enter"]');
     await until(()=>snapshot(token),value=>value.arcadeOnline===baseline.arcadeOnline+1);

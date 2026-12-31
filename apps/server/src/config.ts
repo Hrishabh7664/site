@@ -20,7 +20,7 @@ if (production && challengeSecret.length < 32) {
 if (production && process.env.EMAIL_PROVIDER !== 'smtp') throw new Error('EMAIL_PROVIDER must be smtp in production');
 if (production && (
   gameInternalSecret.length < 32 ||
-  [jwtSecret, challengeSecret, gameInternalSecret].some(value => /^(development|local[-_]|change[-_]?me)/i.test(value)) ||
+  [jwtSecret, challengeSecret, gameInternalSecret].some(value => /^(development|local[-_]|change[-_]?me|replace[-_])/i.test(value)) ||
   new Set([jwtSecret, challengeSecret, gameInternalSecret]).size !== 3
 )) {
   throw new Error("JWT_SECRET, AUTH_CHALLENGE_SECRET and GAME_INTERNAL_SECRET must be distinct production secrets");

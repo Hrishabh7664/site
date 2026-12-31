@@ -48,6 +48,43 @@ export function profileRoutes(app: FastifyInstance) {
     return found.rows[0];
   });
 
+  app.get('/api/profile/me/export', async (request, reply) => {
+    reply.header('cache-control', 'private, no-store');
+    const account = await identity(app, request, reply);
+    if (!account) return reply;
+    const query = z.object({
+      section: z.enum(['profile', 'posts', 'comments', 'messages']).default('profile'),
+      after: idSchema.optional(),
+    }).strict().safeParse(request.query);
+    if (!query.success) return failure(reply, 400, 'INVALID_FIELD', 'export query');
+    const { section, after } = query.data;
+    if (section === 'profile') {
+      const [profile, academics] = await Promise.all([
+        pool.query(ownSelect, [account.id]),
+        pool.query(`SELECT semester,sgpa::float8 AS sgpa,status,ranking_consent AS "rankingConsent"
+          FROM academic_records WHERE user_id=$1 ORDER BY semester`, [account.id]),
+      ]);
+      return { version: 1, section, profile: profile.rows[0], academics: academics.rows, nextCursor: null };
+    }
+
+    const statements = {
+      posts: `SELECT p.id,p.kind,p.body,p.anonymous,p.created_at AS "createdAt" FROM posts p
+        WHERE p.deleted_at IS NULL AND (p.author_id=$1 OR EXISTS (
+          SELECT 1 FROM anonymous_post_authors a WHERE a.post_id=p.id AND a.user_id=$1))
+          AND ($2::uuid IS NULL OR p.id>$2)`,
+      comments: `SELECT c.id,c.post_id AS "postId",c.body,c.anonymous,c.created_at AS "createdAt" FROM post_comments c
+        JOIN posts p ON p.id=c.post_id AND p.deleted_at IS NULL
+        WHERE c.deleted_at IS NULL AND (c.author_id=$1 OR EXISTS (
+          SELECT 1 FROM anonymous_comment_authors a WHERE a.comment_id=c.id AND a.user_id=$1))
+          AND ($2::uuid IS NULL OR c.id>$2)`,
+      messages: `SELECT m.id,m.kind,m.body,m.created_at AS "createdAt" FROM messages m
+        WHERE m.deleted_at IS NULL AND m.sender_id=$1 AND ($2::uuid IS NULL OR m.id>$2)`,
+    } as const;
+    const result = await pool.query(statements[section] + ' ORDER BY id LIMIT 101', [account.id, after ?? null]);
+    const items = result.rows.slice(0, 100);
+    return { version: 1, section, items, nextCursor: result.rows.length > 100 ? items.at(-1)?.id : null };
+  });
+
   app.get('/api/profile/search', async (request, reply) => {
     const account = await identity(app, request, reply);
     if (!account) return reply;

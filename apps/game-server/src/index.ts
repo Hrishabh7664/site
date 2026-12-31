@@ -23,7 +23,7 @@ const publicUrl = URL.parse(process.env.PUBLIC_URL ?? "");
 if (production && (!publicUrl || publicUrl.protocol !== "https:" || publicUrl.username ||
     publicUrl.password || publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash ||
     !process.env.REDIS_URL || !process.env.BACKEND_INTERNAL_URL ||
-    /^(development|local[-_]|change[-_]?me)/i.test(secret))) {
+    /^(development|local[-_]|change[-_]?me|replace[-_])/i.test(secret))) {
   throw new Error("Production game servers require an HTTPS PUBLIC_URL, managed service URLs and a production secret");
 }
 const secretBytes = Buffer.from(secret);
@@ -56,7 +56,7 @@ const io=new Server(http,{path:socketPath,transports:["websocket"],maxHttpBuffer
   allowRequest: (request, callback) => callback(null, !production || !request.headers.origin || request.headers.origin === publicUrl?.origin),
 });
 revocations.on('message',(channel,value)=>{
-  if(channel==='guild:account-deleted'){io.in(`user:${value}`).disconnectSockets(true);return;}
+  if(channel==='guild:account-deleted'||channel==='guild:sessions-revoked'){io.in(`user:${value}`).disconnectSockets(true);return;}
   try{
     const {code,userId}=JSON.parse(value);
     for(const [sessionId,room] of rooms)if(room.handoff.roomCode===code)io.in(`game:${sessionId}:${userId}`).disconnectSockets(true);
@@ -151,7 +151,7 @@ io.on("connection",socket=>{const {userId,handoff}=socket.data.admission as Admi
 });
 const heartbeatScript=`local raw=redis.call('GET',KEYS[1]); if raw and cjson.decode(raw).bootId~=ARGV[1] then return 0 end; redis.call('SET',KEYS[1],ARGV[2],'EX',15); return 1`;
 const heartbeat=async()=>{const claimed=await redis.eval(heartbeatScript,1,`gameserver:instance:${id}`,bootId,JSON.stringify({id,bootId,capacity,rooms:rooms.size,draining,updatedAt:Date.now()}));if(claimed!==1)throw new Error("Duplicate game server identity");await publishPresence();};
-await redis.ping();await revocations.subscribe('guild:account-deleted','guild:game-leave');for(let attempt=0;attempt<20;attempt++){try{await heartbeat();break;}catch(error){if(attempt===19)throw error;await new Promise(resolve=>setTimeout(resolve,1000));}}
+await redis.ping();await revocations.subscribe('guild:account-deleted','guild:sessions-revoked','guild:game-leave');for(let attempt=0;attempt<20;attempt++){try{await heartbeat();break;}catch(error){if(attempt===19)throw error;await new Promise(resolve=>setTimeout(resolve,1000));}}
 const timer=setInterval(()=>{void heartbeat().catch(()=>{draining=true;});},5000);
 let discovering=false;
 // Start the grace period even when a reserved match never receives a game socket.

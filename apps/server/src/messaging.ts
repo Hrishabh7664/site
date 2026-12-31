@@ -22,9 +22,9 @@ type Membership={id:string;kind:'direct'|'group';name:string|null;membershipMana
 let socketServer:Server|undefined;
 export function setMessagingIO(io:Server){socketServer=io;}
 export async function removeConversationAccess(conversationId:string,userId:string){
-  await redis.del(`typing:${conversationId}:${userId}`);
   socketServer?.in(`user:${userId}`).socketsLeave(`conversation:${conversationId}`);
   socketServer?.to(`user:${userId}`).emit('conversation:removed',{conversationId});
+  await redis.del(`typing:${conversationId}:${userId}`).catch(()=>{});
 }
 function fail(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function actor(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const user=await session(app,request);if(!user){fail(reply,401,'UNAUTHORIZED');return null;}return user;}
@@ -300,7 +300,7 @@ export function messagingRoutes(app:FastifyInstance){
     const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT id FROM conversations WHERE id=$1 FOR UPDATE',[id]);const target=await client.query('SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 FOR UPDATE',[id,userId]);if(!target.rowCount){await client.query('ROLLBACK');return fail(reply,404,'MEMBER_NOT_FOUND');}
       const acting=await client.query('SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[id,user.id]);if(!acting.rowCount||userId!==user.id&&acting.rows[0].role!=='admin'){await client.query('ROLLBACK');return fail(reply,403,'ADMIN_REQUIRED');}
       if(target.rows[0].role==='admin'){const count=await client.query("SELECT count(*)::int AS count FROM conversation_members WHERE conversation_id=$1 AND role='admin'",[id]);if(count.rows[0].count<=1){await client.query('ROLLBACK');return fail(reply,409,'LAST_ADMIN');}}
-      await client.query('DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[id,userId]);await client.query('COMMIT');socketServer?.to(`user:${userId}`).emit('conversation:removed',{conversationId:id});return {ok:true};
+      await client.query('DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[id,userId]);await client.query('COMMIT');await removeConversationAccess(id,userId);return {ok:true};
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
 

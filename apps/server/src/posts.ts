@@ -165,7 +165,7 @@ export function postRoutes(app:FastifyInstance){
       await client.query('DELETE FROM media_assets WHERE id IN (SELECT asset_id FROM post_attachments WHERE post_id=$1)',[id]);
       await client.query('COMMIT');
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
-    try{await drainMediaCleanup();}catch{app.log.error('Media cleanup scheduling failed');}
+    void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));
     if(!await isOwner(post,user.id)){const owner=await pool.query('SELECT coalesce(p.author_id,a.user_id) AS id FROM posts p LEFT JOIN anonymous_post_authors a ON a.post_id=p.id WHERE p.id=$1',[id]);
       if(owner.rows[0]?.id)await notify(owner.rows[0].id,user.id,'moderation',id,'Your discussion was removed by a moderator.',await postLink(id));}
     return {ok:true};

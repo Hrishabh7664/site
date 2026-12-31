@@ -61,6 +61,7 @@ export function mediaRoutes(app:FastifyInstance){
       if(!result.rowCount){await client.query('ROLLBACK');return fail(reply,404,'MEDIA_NOT_FOUND');}
       await enqueueMediaDeletion(client,[result.rows[0].storage_key]);await client.query('COMMIT');
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
-    try{await drainMediaCleanup();}catch{app.log.error('Media cleanup scheduling failed');}return {ok:true};
+    void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));
+    return {ok:true};
   });
 }

@@ -16,6 +16,18 @@ test('new verified profiles are college-visible by default and preserve privacy 
   assert.equal((await call('/profile/search?q=Student')).status,401);
   const a=await verify(pendingA);
   const b=await verify(pendingB);
+  assert.equal((await call('/profile/me/export')).status,401);
+  const exported=await call('/profile/me/export','GET',undefined,a.token);
+  assert.equal(exported.status,200);
+  assert.equal(exported.data.profile.email,a.email);
+  assert.equal('password_hash' in exported.data.profile,false);
+  assert.equal((await call('/profile/me/export?section=posts&userId='+b.id,'GET',undefined,a.token)).status,400);
+  const aPost=await call('/posts','POST',{body:'Own anonymous export fixture',anonymous:true},a.token);
+  const bPost=await call('/posts','POST',{body:'Other account export fixture',anonymous:true},b.token);
+  assert.equal(aPost.status,201);
+  assert.equal(bPost.status,201);
+  const exportedPosts=await call('/profile/me/export?section=posts','GET',undefined,a.token);
+  assert.deepEqual(exportedPosts.data.items.map(item=>item.body),['Own anonymous export fixture']);
   for(const account of [a,b]){const own=await call('/profile/me','GET',undefined,account.token);assert.equal(own.status,200);assert.equal(own.data.privacyProfile,'college');assert.equal(own.data.discoverByName,false);}
   assert.ok((await search(a.token,b.visibleName)).some(item=>item.id===b.id));assert.ok((await search(b.token,a.visibleName)).some(item=>item.id===a.id));
   const publicA=await call(`/profile/${a.id}`,'GET',undefined,b.token);assert.equal(publicA.status,200);

@@ -188,7 +188,12 @@ export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
       if(data.action==='role')await client.query('UPDATE users SET role=$2 WHERE id=$1',[id.data,data.role]);
       if(data.action==='flair')await client.query('UPDATE users SET flair=$2 WHERE id=$1',[id.data,data.flair||null]);
       await audit(client,adminId(request),data.action,'user',id.data,data.reason,{hours:data.hours,role:data.role,flair:data.flair});return true;
-    });if(result&&['suspend','ban','revoke_sessions'].includes(data.action))liveIO?.in(`user:${id.data}`).disconnectSockets(true);
+    });
+    if(result&&['suspend','ban','revoke_sessions'].includes(data.action)){
+      liveIO?.in(`user:${id.data}`).disconnectSockets(true);
+      await redis.publish('guild:sessions-revoked',id.data)
+        .catch(()=>request.log.warn('Could not deliver arcade session revocation'));
+    }
     return result?{ok:true}:fail(reply,404,'USER_NOT_FOUND');
   });
   app.get('/settings',async()=>{const found=await pool.query('SELECT key,value,updated_at AS "updatedAt" FROM platform_settings ORDER BY key');return {items:found.rows};});

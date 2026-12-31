@@ -21,7 +21,24 @@ export async function drainMediaCleanup(){
     if(stale.rowCount)await client.query('DELETE FROM media_assets WHERE id=ANY($1::uuid[])',[stale.rows.map(row=>row.id)]);
     await client.query('COMMIT');
   }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
-  const pending=await pool.query('SELECT storage_key FROM media_cleanup_jobs ORDER BY created_at LIMIT 50');
-  for(const row of pending.rows){const key=row.storage_key as string;try{await mediaStorage.delete(key);await pool.query('DELETE FROM media_cleanup_jobs WHERE storage_key=$1',[key]);}
-    catch{await pool.query('UPDATE media_cleanup_jobs SET attempts=attempts+1 WHERE storage_key=$1',[key]);console.error('Media cleanup failed');}}
+  const pending = await pool.query<{ storage_key: string; attempts: number }>(`
+    WITH due AS (
+      SELECT storage_key FROM media_cleanup_jobs WHERE next_attempt_at<=now()
+      ORDER BY next_attempt_at,storage_key LIMIT 50 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE media_cleanup_jobs j SET attempts=j.attempts+1, next_attempt_at=now()+interval '15 minutes'
+    FROM due WHERE j.storage_key=due.storage_key RETURNING j.storage_key,j.attempts
+  `);
+  for (const { storage_key: key, attempts } of pending.rows) {
+    try {
+      await mediaStorage.delete(key);
+    } catch {
+      const seconds = Math.min(3600, 30 * 2 ** Math.min(attempts, 7));
+      await pool.query(`UPDATE media_cleanup_jobs SET next_attempt_at=now()+($3 * interval '1 second')
+        WHERE storage_key=$1 AND attempts=$2`, [key, attempts, seconds]);
+      console.warn('Media cleanup will retry');
+      continue;
+    }
+    await pool.query('DELETE FROM media_cleanup_jobs WHERE storage_key=$1 AND attempts=$2', [key, attempts]);
+  }
 }

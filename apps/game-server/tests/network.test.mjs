@@ -62,5 +62,15 @@ test('two clients receive server snapshots and cannot join another owner', {skip
     const wrong=await connect('token-a',remoteSessionId,port);await new Promise(resolve=>setTimeout(resolve,150));assert.equal(wrong.some(event=>event[0]==='game:snapshot'),false);
     await redis.set(`game:session:${sessionId}:owner`,'other-owner','EX',30);
     const denied=await connect('token-a');await new Promise(resolve=>setTimeout(resolve,300));assert.equal(denied.some(event=>event[0]==='game:snapshot'),false);
+    const closed = [remote.socket, tank.socket].map(socket => new Promise(resolve => {
+      if (socket.readyState === WebSocket.CLOSED) resolve();
+      else socket.onclose = resolve;
+    }));
+    await redis.publish('guild:sessions-revoked', 'player-a');
+    await Promise.all(closed);
+    const drained = new Promise(resolve => secondChild.once('exit', resolve));
+    secondChild.kill('SIGTERM');
+    assert.equal(await drained, 0);
+    assert.equal(await redis.exists(`gameserver:instance:${secondOwnerId}`), 0);
   }finally{for(const ws of sockets)ws.close();child?.kill('SIGKILL');secondChild?.kill('SIGKILL');backend.close();await redis.del(`game:session:${sessionId}:owner`,`game:session:${secondSessionId}:owner`,`game:session:${paperSessionId}:owner`,`game:session:${chessSessionId}:owner`,`game:session:${tankSessionId}:owner`,`game:session:${remoteSessionId}:owner`,`game:pending-result:${chessSessionId}`,`gameserver:instance:${id}`,`gameserver:instance:${secondOwnerId}`);redis.disconnect();}
 });

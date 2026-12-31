@@ -38,6 +38,23 @@ try {
     assert.notEqual(exec(service, 'id', '-u'), '0', `${service} must run as non-root`);
   }
   exec('server', 'test', '-w', '/app/uploads');
+  assert.equal(exec('server', 'node', '-e', `
+    const { spawnSync } = require('node:child_process');
+    const cases = [
+      {JWT_SECRET:'development-only-change-me'},
+      {AUTH_CHALLENGE_SECRET:process.env.JWT_SECRET},
+      {EMAIL_PROVIDER:'mailpit'},
+      {PUBLIC_URL:'http://guild.example.test'},
+    ];
+    for (const overrides of cases) {
+      const run = spawnSync(process.execPath, ['dist/config.js'], {
+        env: {...process.env, ...overrides},
+        stdio: 'ignore',
+      });
+      if (run.status !== 1) process.exit(1);
+    }
+    process.stdout.write('ok');
+  `), 'ok');
   const addr = compose(['port', 'gateway', '8080'], true).trim();
   const base = 'http://' + addr;
   const page = await fetch(base + '/');
