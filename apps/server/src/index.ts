@@ -212,7 +212,7 @@ io.on("connection",socket=>{const user=socket.data.user as PlayerSummary;socket.
      if(await canWatchTournament(user.id,id))await socket.join(`tournament:${String(id)}`);
    }catch{app.log.warn('Tournament subscription failed');}
  });
- socket.on("conversation:subscribe",async({conversationId}:{conversationId:string},ack?: (value:unknown)=>void)=>{if(!await membership(String(conversationId),user.id)){ack?.({ok:false,error:"CONVERSATION_FORBIDDEN"});return;}socket.join(`conversation:${conversationId}`);ack?.({ok:true});});
+ socket.on("conversation:subscribe",async({conversationId}:{conversationId:string},ack?: (value:unknown)=>void)=>{const member=await membership(String(conversationId),user.id);if(!member||member.requestStatus){ack?.({ok:false,error:"CONVERSATION_FORBIDDEN"});return;}socket.join(`conversation:${conversationId}`);ack?.({ok:true});});
  socket.on("conversation:unsubscribe",({conversationId}:{conversationId:string})=>socket.leave(`conversation:${String(conversationId)}`));
  socket.on("message:send",async({conversationId,message}:{conversationId:string;message:unknown},ack?: (value:unknown)=>void)=>{try{if(!(await setting('messaging_enabled'))){ack?.({ok:false,error:'MESSAGING_DISABLED'});return;}const created=await createMessage(String(conversationId),user.id,message);ack?.({ok:true,message:created});}catch(cause){ack?.({ok:false,error:(cause as Error).message});}});
  socket.on("message:typing",async({conversationId,active}:{conversationId:string;active:boolean},ack?: (value:unknown)=>void)=>{const ok=await emitTyping(String(conversationId),user.id,active===true);ack?.({ok});});

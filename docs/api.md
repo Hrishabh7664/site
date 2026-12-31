@@ -10,7 +10,7 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | Posts and comments | `GET/POST /posts`, `GET/PATCH/DELETE /posts/:id`, `PUT /posts/:id/vote`, `/posts/:id/save`, `/posts/:id/poll`, `/posts/:id/pin`, `POST /posts/:id/report`, `GET/POST /posts/:id/comments`, `PATCH/DELETE /comments/:id`, `PUT /comments/:id/vote` |
 | Media | `POST /media`, `GET/DELETE /media/:id` |
 | Friends and blocks | `GET /friends`, `/friends/requests`, `/friends/status/:userId`, `/friends/mutual/:userId`, `POST /friends/requests`, `/friends/requests/:id/accept|reject|cancel`, `DELETE /friends/:userId`, `GET/POST /blocks`, `DELETE /blocks/:userId`, `POST /users/:userId/report` |
-| Messaging | `GET /conversations`, `POST /conversations/direct`, `POST /conversations/groups`, `GET /conversations/:id`, `GET/POST /conversations/:id/messages`, `POST /conversations/:id/read`, `GET /conversations/:id/presence`, `PATCH /conversations/:id/mute`, `POST /conversations/:id/members`, `DELETE/PATCH /conversations/:id/members/:userId`, `POST /messages/:id/report` |
+| Messaging | `GET /conversations`, `GET /conversations?inbox=requests`, `POST /conversations/direct`, `POST /conversations/:id/request-decision`, `POST /conversations/groups`, `GET /conversations/:id`, `GET/POST /conversations/:id/messages`, `POST /conversations/:id/read`, `GET /conversations/:id/presence`, `PATCH /conversations/:id/mute`, `POST /conversations/:id/members`, `DELETE/PATCH /conversations/:id/members/:userId`, `POST /messages/:id/report` |
 | Confessions | `GET/POST /confessions`, `GET /confessions/top`, `GET /confessions/:id`; post vote, comment, report, edit, delete and audited moderation routes also apply |
 | College Corner | `GET/POST /college-corner`, `GET/DELETE /college-corner/:id`, `PATCH /college-corner/:id/status`, `POST /college-corner/:id/responses`; post vote, comment and report routes also apply |
 | Discovery | `GET/PUT /discovery/me`, `GET /discovery/recommendations`, `GET /discovery/groups` |
@@ -42,3 +42,6 @@ See the [academic review, consent and publication contract](academic-rankings.md
 ## Community reputation
 
 See the [rankings, accepted answers and achievement authorization contract](reputation-achievements.md#api-and-database).
+## Message requests
+
+A direct chat with a discoverable non-friend starts as a pending request. The sender can send one text message of up to 1,000 characters. The recipient sees it in their requests inbox and can accept, decline, block or report it. Presence, typing, read receipts, attachments, game invitations and subsequent messages become available on acceptance. Starting a new request is limited to ten recipients per account in 24 hours. Prior conversations and group access continue to use their existing rules.

@@ -15,7 +15,7 @@ const messageInput=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('game_invite'),roomCode:z.string().trim().min(4).max(12),gameId:z.string().trim().min(1).max(80),body:z.string().trim().max(4000).optional()}).strict()
 ]);
 export type MessageInput=z.infer<typeof messageInput>;
-type Membership={id:string;kind:'direct'|'group';name:string|null;membershipManaged:boolean;role:'member'|'admin';otherId:string|null};
+type Membership={id:string;kind:'direct'|'group';name:string|null;membershipManaged:boolean;role:'member'|'admin';otherId:string|null;requestStatus:'pending'|null;requestDirection:'incoming'|'outgoing'|null};
 let socketServer:Server|undefined;
 export function setMessagingIO(io:Server){socketServer=io;}
 export async function removeConversationAccess(conversationId:string,userId:string){
@@ -28,9 +28,12 @@ async function actor(app:FastifyInstance,request:FastifyRequest,reply:FastifyRep
 export async function membership(conversationId:string,userId:string):Promise<Membership|null>{
   if(!uuid.safeParse(conversationId).success)return null;
   const found=await pool.query(`SELECT c.id,c.kind,c.name,cm.role,EXISTS(SELECT 1 FROM community_chats cc WHERE cc.conversation_id=c.id) AS "membershipManaged",
-    CASE WHEN dc.user_low=$2 THEN dc.user_high WHEN dc.user_high=$2 THEN dc.user_low ELSE NULL END AS "otherId"
+    CASE WHEN dc.user_low=$2 THEN dc.user_high WHEN dc.user_high=$2 THEN dc.user_low ELSE NULL END AS "otherId",
+    CASE WHEN mr.status='pending' THEN mr.status END AS "requestStatus",
+    CASE WHEN mr.status='pending' THEN CASE WHEN mr.sender_id=$2 THEN 'outgoing' ELSE 'incoming' END END AS "requestDirection"
     FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2
-    LEFT JOIN direct_conversations dc ON dc.conversation_id=c.id WHERE c.id=$1`,[conversationId,userId]);
+    LEFT JOIN direct_conversations dc ON dc.conversation_id=c.id LEFT JOIN message_requests mr ON mr.conversation_id=c.id
+    WHERE c.id=$1 AND (mr.conversation_id IS NULL OR mr.status='accepted' OR (mr.status='pending' AND (mr.sender_id=$2 OR mr.first_message_at IS NOT NULL)))`,[conversationId,userId]);
   const row=found.rows[0] as Membership|undefined;if(!row)return null;
   if(row.kind==='direct'&&row.otherId&&await blocked(userId,row.otherId))return null;
   return row;
@@ -55,7 +58,21 @@ export async function createMessage(conversationId:string,userId:string,raw:unkn
   try{await client.query('BEGIN');
     if(member.kind==='direct'&&member.otherId){const [low,high]=userId<member.otherId?[userId,member.otherId]:[member.otherId,userId];await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text||':'||$2::text,0))",[low,high]);}
     const active=await client.query('SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 FOR SHARE',[conversationId,userId]);if(!active.rowCount)throw Error('CONVERSATION_FORBIDDEN');
-    if(member.kind==='direct'&&member.otherId){const block=await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)',[userId,member.otherId]);if(block.rowCount)throw Error('CONVERSATION_FORBIDDEN');}
+    if(member.kind==='direct'&&member.otherId){
+      const block=await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)',[userId,member.otherId]);
+      if(block.rowCount)throw Error('CONVERSATION_FORBIDDEN');
+      const found=await client.query('SELECT status,sender_id,first_message_at FROM message_requests WHERE conversation_id=$1 FOR UPDATE',[conversationId]);
+      const pending=found.rows[0];
+      if(pending?.status==='declined')throw Error('CONVERSATION_FORBIDDEN');
+      if(pending?.status==='pending'){
+        if(pending.sender_id!==userId||pending.first_message_at||input.kind!=='text'||input.body.length>1000)throw Error('MESSAGE_REQUEST_PENDING');
+        const target=await client.query(`SELECT 1 FROM users WHERE id=$1 AND privacy_profile='college'
+          AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)
+          AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now())`,[member.otherId]);
+        if(!target.rowCount)throw Error('CONVERSATION_FORBIDDEN');
+        await client.query('UPDATE message_requests SET first_message_at=now() WHERE conversation_id=$1',[conversationId]);
+      }
+    }
     if(input.kind==='image'||input.kind==='attachment'){
       const asset=await client.query(`SELECT mime_type FROM media_assets a WHERE a.id=$1 AND a.owner_id=$2
         AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id)
@@ -75,13 +92,15 @@ export async function createMessage(conversationId:string,userId:string,raw:unkn
   return message;
 }
 export async function emitTyping(conversationId:string,userId:string,active:boolean){
-  if(!await membership(conversationId,userId))return false;
+  const member=await membership(conversationId,userId);
+  if(!member||member.requestStatus)return false;
   const key=`typing:${conversationId}:${userId}`;if(active)await redis.set(key,'1','EX',4);else await redis.del(key);
   for(const target of await recipients(conversationId,userId))if(target!==userId)socketServer?.to(`user:${target}`).emit('message:typing',{conversationId,userId,active});
   return true;
 }
 export async function emitMemberPresence(userId:string,online:boolean){
-  const found=await pool.query('SELECT conversation_id FROM conversation_members WHERE user_id=$1',[userId]);
+  const found=await pool.query(`SELECT m.conversation_id FROM conversation_members m WHERE m.user_id=$1
+    AND NOT EXISTS(SELECT 1 FROM message_requests r WHERE r.conversation_id=m.conversation_id AND r.status<>'accepted')`,[userId]);
   for(const row of found.rows)for(const target of await recipients(row.conversation_id,userId))if(target!==userId)socketServer?.to(`user:${target}`).emit('message:presence',{conversationId:row.conversation_id,userId,online});
 }
 function cursorDecode(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{return uuid.parse(Buffer.from(raw,'base64url').toString());}catch{return false;}}
@@ -90,8 +109,11 @@ function cursorEncode(id:string){return Buffer.from(id).toString('base64url');}
 export function messagingRoutes(app:FastifyInstance){
   app.get('/api/conversations',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;
+    const inbox=z.object({inbox:z.enum(['main','requests']).default('main')}).safeParse(request.query);
+    if(!inbox.success)return fail(reply,400,'INVALID_QUERY');
     const found=await pool.query(`SELECT c.id,c.kind,c.name,c.created_at AS "createdAt",cm.role,cm.muted_until AS "mutedUntil",
       CASE WHEN dc.user_low=$1 THEN dc.user_high WHEN dc.user_high=$1 THEN dc.user_low ELSE NULL END AS "otherId",
+      CASE WHEN mr.status='pending' THEN CASE WHEN mr.sender_id=$1 THEN 'outgoing' ELSE 'incoming' END END AS "requestDirection",
       (SELECT CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END FROM users u WHERE u.id=CASE WHEN dc.user_low=$1 THEN dc.user_high ELSE dc.user_low END) AS "otherName",
       (SELECT count(*)::int FROM messages m WHERE m.conversation_id=c.id AND m.created_at>cm.last_read_at AND m.sender_id<>$1 AND m.deleted_at IS NULL
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=m.sender_id) OR (b.blocked_id=$1 AND b.blocker_id=m.sender_id))) AS "unreadCount",
@@ -100,25 +122,72 @@ export function messagingRoutes(app:FastifyInstance){
         ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS "lastMessage"
       FROM conversation_members cm JOIN conversations c ON c.id=cm.conversation_id
       LEFT JOIN direct_conversations dc ON dc.conversation_id=c.id
+      LEFT JOIN message_requests mr ON mr.conversation_id=c.id
       WHERE cm.user_id=$1 AND (dc.conversation_id IS NULL OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=CASE WHEN dc.user_low=$1 THEN dc.user_high ELSE dc.user_low END)
         OR (b.blocked_id=$1 AND b.blocker_id=CASE WHEN dc.user_low=$1 THEN dc.user_high ELSE dc.user_low END)))
-      ORDER BY coalesce((SELECT max(m.created_at) FROM messages m WHERE m.conversation_id=c.id),c.created_at) DESC LIMIT 100`,[user.id]);return {items:found.rows};
+        AND CASE WHEN $2='requests' THEN mr.status='pending' AND mr.sender_id<>$1 AND mr.first_message_at IS NOT NULL
+          ELSE mr.conversation_id IS NULL OR mr.status='accepted' OR (mr.status='pending' AND mr.sender_id=$1) END
+      ORDER BY coalesce((SELECT max(m.created_at) FROM messages m WHERE m.conversation_id=c.id),c.created_at) DESC LIMIT 100`,[user.id,inbox.data.inbox]);return {items:found.rows};
   });
 
   app.post('/api/conversations/direct',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;
     const parsed=z.object({userId:uuid}).strict().safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_USER');const target=parsed.data.userId;
-    if(target===user.id)return fail(reply,400,'SELF_CONVERSATION');if(await blocked(user.id,target))return fail(reply,403,'USER_UNAVAILABLE');if(!await friends(user.id,target))return fail(reply,403,'FRIENDSHIP_REQUIRED');
+    if(target===user.id)return fail(reply,400,'SELF_CONVERSATION');
     const [low,high]=user.id<target?[user.id,target]:[target,user.id];const client=await pool.connect();try{await client.query('BEGIN');
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text||':'||$2::text,0))",[low,high]);
       const blockedNow=await client.query('SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=$2) OR (blocker_id=$2 AND blocked_id=$1)',[user.id,target]);
-      const friendsNow=await client.query('SELECT 1 FROM friendships WHERE user_low=$1 AND user_high=$2',[low,high]);
-      if(blockedNow.rowCount||!friendsNow.rowCount){await client.query('ROLLBACK');return fail(reply,403,'FRIENDSHIP_REQUIRED');}
-      const existing=await client.query('SELECT conversation_id FROM direct_conversations WHERE user_low=$1 AND user_high=$2',[low,high]);if(existing.rowCount){await client.query('COMMIT');return {id:existing.rows[0].conversation_id};}
+      if(blockedNow.rowCount){await client.query('ROLLBACK');return fail(reply,403,'USER_UNAVAILABLE');}
+      const existing=await client.query(`SELECT dc.conversation_id,r.status,r.sender_id,r.first_message_at FROM direct_conversations dc
+        LEFT JOIN message_requests r ON r.conversation_id=dc.conversation_id WHERE dc.user_low=$1 AND dc.user_high=$2`,[low,high]);
+      const thread=existing.rows[0];
+      if(thread){
+        await client.query('COMMIT');
+        if(thread.status==='declined'||(thread.status==='pending'&&thread.sender_id!==user.id&&!thread.first_message_at))return fail(reply,403,'USER_UNAVAILABLE');
+        return {id:thread.conversation_id};
+      }
+      const eligible=await client.query(`SELECT privacy_profile,
+        EXISTS(SELECT 1 FROM friendships WHERE user_low=$2 AND user_high=$3) AS friend
+        FROM users WHERE id=$1 AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL)
+        AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now())`,[target,low,high]);
+      const recipient=eligible.rows[0];
+      if(!recipient||(!recipient.friend&&recipient.privacy_profile!=='college')){await client.query('ROLLBACK');return fail(reply,403,'USER_UNAVAILABLE');}
+      if(!recipient.friend){
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('message-requests:'||$1::text,0))",[user.id]);
+        const sent=await client.query("SELECT count(*)::int AS count FROM message_requests WHERE sender_id=$1 AND created_at>now()-interval '1 day'",[user.id]);
+        if(sent.rows[0].count>=10){await client.query('ROLLBACK');return fail(reply,429,'MESSAGE_REQUEST_LIMIT');}
+      }
       const created=await client.query("INSERT INTO conversations(kind,created_by) VALUES('direct',$1) RETURNING id",[user.id]);const id=created.rows[0].id;
       await client.query('INSERT INTO direct_conversations(conversation_id,user_low,user_high) VALUES($1,$2,$3)',[id,low,high]);
-      await client.query('INSERT INTO conversation_members(conversation_id,user_id) VALUES($1,$2),($1,$3)',[id,user.id,target]);await client.query('COMMIT');return reply.code(201).send({id});
+      await client.query('INSERT INTO conversation_members(conversation_id,user_id) VALUES($1,$2),($1,$3)',[id,user.id,target]);
+      if(!recipient.friend)await client.query('INSERT INTO message_requests(conversation_id,sender_id) VALUES($1,$2)',[id,user.id]);
+      await client.query('COMMIT');return reply.code(201).send({id});
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+  });
+
+  app.post('/api/conversations/:id/request-decision',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;
+    const id=(request.params as {id:string}).id;
+    const parsed=z.object({decision:z.enum(['accept','decline'])}).strict().safeParse(request.body);
+    if(!parsed.success)return fail(reply,400,'INVALID_DECISION');
+    const member=await membership(id,user.id);
+    if(member?.requestDirection!=='incoming'||!member.otherId)return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const otherId=member.otherId;
+    const decision=parsed.data.decision==='accept'?'accepted':'declined';
+    const [low,high]=user.id<otherId?[user.id,otherId]:[otherId,user.id];
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text||':'||$2::text,0))",[low,high]);
+      const result=await client.query(`UPDATE message_requests r SET status=$3,decided_at=now()
+        WHERE r.conversation_id=$1 AND r.sender_id=$2 AND r.status='pending' AND first_message_at IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=$4) OR (b.blocker_id=$4 AND b.blocked_id=$2))
+        RETURNING r.conversation_id`,[id,otherId,decision,user.id]);
+      await client.query('COMMIT');
+      if(!result.rowCount)return fail(reply,409,'REQUEST_UNAVAILABLE');
+    }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
+    for(const target of [user.id,otherId])socketServer?.to(`user:${target}`).emit('conversation:request-decision',{conversationId:id,decision});
+    return {ok:true};
   });
 
   app.post('/api/conversations/groups',async(request,reply)=>{
@@ -165,17 +234,17 @@ export function messagingRoutes(app:FastifyInstance){
 
   app.post('/api/conversations/:id/messages',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;
-    try{return reply.code(201).send(await createMessage(id,user.id,request.body));}catch(cause){const code=(cause as Error).message;if(['CONVERSATION_FORBIDDEN','INVALID_MESSAGE','INVALID_GAME_INVITE','INVALID_ATTACHMENT'].includes(code))return fail(reply,code==='CONVERSATION_FORBIDDEN'?403:400,code);throw cause;}
+    try{return reply.code(201).send(await createMessage(id,user.id,request.body));}catch(cause){const code=(cause as Error).message;if(['CONVERSATION_FORBIDDEN','MESSAGE_REQUEST_PENDING'].includes(code))return fail(reply,403,code);if(['INVALID_MESSAGE','INVALID_GAME_INVITE','INVALID_ATTACHMENT'].includes(code))return fail(reply,400,code);throw cause;}
   });
 
   app.post('/api/conversations/:id/read',async(request,reply)=>{
-    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!await membership(id,user.id))return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');if(member.requestStatus)return {ok:true};
     const updated=await pool.query('UPDATE conversation_members SET last_read_at=greatest(last_read_at,now()) WHERE conversation_id=$1 AND user_id=$2 RETURNING last_read_at',[id,user.id]);
     for(const target of await recipients(id,user.id))socketServer?.to(`user:${target}`).emit('message:read',{conversationId:id,userId:user.id,readAt:updated.rows[0].last_read_at});return {ok:true};
   });
 
   app.get('/api/conversations/:id/presence',async(request,reply)=>{
-    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!await membership(id,user.id))return fail(reply,403,'CONVERSATION_FORBIDDEN');
+    const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');if(member.requestStatus)return {onlineUserIds:[]};
     const allowed=await recipients(id,user.id),online=new Set(await redis.smembers('presence:users'));return {onlineUserIds:allowed.filter(value=>online.has(value))};
   });
 

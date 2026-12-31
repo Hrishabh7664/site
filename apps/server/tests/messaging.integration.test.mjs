@@ -18,8 +18,6 @@ async function befriend(first,second){const sent=await call('/friends/requests',
 
 test('private and group messages persist before realtime delivery and enforce membership', {timeout:60000},async()=>{
   const a=await account('A'),b=await account('B'),c=await account('C');
-  const fixture=Boolean(process.env.TEST_MESSAGE_EMAIL_A);
-  if(!fixture)assert.equal((await call('/conversations/direct','POST',{userId:b.id},a.token)).status,403);
   for(const [first,second] of [[a,b],[b,a],[a,c],[c,a],[b,c],[c,b]])await call(`/blocks/${second.id}`,'DELETE',undefined,first.token);
   await befriend(a,b);await befriend(a,c);
   const direct=await call('/conversations/direct','POST',{userId:b.id},a.token);assert.ok([200,201].includes(direct.status));const id=direct.data.id;
@@ -70,4 +68,43 @@ test('private and group messages persist before realtime delivery and enforce me
   assert.equal((await call('/blocks','POST',{userId:b.id},a.token)).status,200);
   assert.equal((await call(`/conversations/${id}/messages`,'GET',undefined,b.token)).status,403);
   assert.equal((await call(`/conversations/${id}/messages`,'POST',{kind:'text',body:'Blocked'},b.token)).status,403);
+});
+
+test('message requests limit first contact, protect privacy and require the recipient to accept', {timeout:60000},async()=>{
+  const a=await register('RequestA'),b=await register('RequestB'),c=await register('RequestC');
+  const created=await call('/conversations/direct','POST',{userId:b.id},a.token);
+  assert.equal(created.status,201);
+  const id=created.data.id;
+  const path=`/conversations/${id}`;
+  assert.equal((await call(path,'GET',undefined,b.token)).status,403);
+  const msg={kind:'text',body:'Hello from a classmate'};
+  const sent=await Promise.all([call(path+'/messages','POST',msg,a.token),call(path+'/messages','POST',msg,a.token)]);
+  assert.deepEqual(sent.map(result=>result.status).sort(),[201,403]);
+  assert.equal((await call(path+'/messages','POST',msg,b.token)).status,403);
+  assert.equal((await call(path+'/presence','GET',undefined,b.token)).data.onlineUserIds.length,0);
+  const session=await connect(b.token);
+  try{assert.deepEqual(await ack(session,'conversation:subscribe',{conversationId:id}),{ok:false,error:'CONVERSATION_FORBIDDEN'});}
+  finally{session.disconnect();}
+  const inbox=await call('/conversations?inbox=requests','GET',undefined,b.token);
+  assert.ok(inbox.data.items.some(item=>item.id===id&&item.requestDirection==='incoming'&&item.unreadCount===1));
+  assert.ok(!(await call('/conversations','GET',undefined,b.token)).data.items.some(item=>item.id===id));
+  const decision=path+'/request-decision';
+  assert.equal((await call(decision,'POST',{decision:'accept'},a.token)).status,403);
+  assert.equal((await call(decision,'POST',{decision:'accept'},c.token)).status,403);
+  assert.equal((await call(decision,'POST',{decision:'accept'},b.token)).status,200);
+  assert.equal((await call(path+'/messages','POST',{kind:'text',body:'Hello back'},b.token)).status,201);
+  assert.equal((await call('/friends/status/'+b.id,'GET',undefined,a.token)).data.status,'none');
+  await call('/profile/me','PATCH',{privacyProfile:'private'},c.token);
+  assert.equal((await call('/conversations/direct','POST',{userId:c.id},a.token)).status,403);
+  const outgoing=await call('/conversations/direct','POST',{userId:a.id},c.token);
+  assert.equal(outgoing.status,201);
+  const decline=`/conversations/${outgoing.data.id}`;
+  const reported=await call(decline+'/messages','POST',msg,c.token);
+  assert.equal(reported.status,201);
+  assert.equal((await call(`/messages/${reported.data.id}/report`,'POST',{reason:'Please review this unsolicited message'},a.token)).status,202);
+  assert.equal((await call(decline+'/request-decision','POST',{decision:'decline'},a.token)).status,200);
+  assert.equal((await call(decline+'/messages','GET',undefined,c.token)).status,403);
+  assert.equal((await call('/conversations/direct','POST',{userId:a.id},c.token)).status,403);
+  assert.equal((await call('/blocks','POST',{userId:b.id},a.token)).status,200);
+  assert.equal((await call(path+'/messages','POST',msg,b.token)).status,403);
 });

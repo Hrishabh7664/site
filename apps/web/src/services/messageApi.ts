@@ -1,12 +1,14 @@
 import { request } from './api';
 
-export type Conversation={id:string;kind:'direct'|'group';name:string|null;createdAt:string;role:'member'|'admin';otherId:string|null;otherName:string|null;unreadCount:number;lastMessage:string|null;mutedUntil:string|null};
+export type RequestDirection='incoming'|'outgoing'|null;
+export type Conversation={id:string;kind:'direct'|'group';name:string|null;createdAt:string;role:'member'|'admin';otherId:string|null;otherName:string|null;unreadCount:number;lastMessage:string|null;mutedUntil:string|null;requestDirection:RequestDirection};
 export type ConversationMember={id:string;role:'member'|'admin';joinedAt:string;lastReadAt:string;visibleName:string|null;avatarUrl:string|null;flair:string|null};
-export type ConversationDetail={id:string;kind:'direct'|'group';name:string|null;role:'member'|'admin';membershipManaged:boolean;otherId:string|null;members:ConversationMember[]};
+export type ConversationDetail={id:string;kind:'direct'|'group';name:string|null;role:'member'|'admin';membershipManaged:boolean;otherId:string|null;members:ConversationMember[];requestStatus:'pending'|null;requestDirection:RequestDirection};
 export type Message={id:string;conversationId:string;senderId:string|null;senderName:string|null;senderFlair:string|null;kind:'text'|'image'|'attachment'|'game_invite';body:string|null;assetId:string|null;gameId:string|null;roomCode:string|null;createdAt:string;readBy:{userId:string;readAt:string}[]};
 export type MessageInput={kind:'text';body:string}|{kind:'image'|'attachment';assetId:string;body?:string}|{kind:'game_invite';roomCode:string;gameId:string;body?:string};
 export const messageApi={
-  list:()=>request<{items:Conversation[]}>('/conversations'),
+  list:(inbox:'main'|'requests'='main')=>request<{items:Conversation[]}>(`/conversations?inbox=${inbox}`),
+  decideRequest:(id:string,decision:'accept'|'decline')=>request<{ok:boolean}>(`/conversations/${id}/request-decision`,{method:'POST',body:JSON.stringify({decision})}),
   direct:(userId:string)=>request<{id:string}>('/conversations/direct',{method:'POST',body:JSON.stringify({userId})}),
   group:(name:string,memberIds:string[])=>request<{id:string}>('/conversations/groups',{method:'POST',body:JSON.stringify({name,memberIds})}),
   detail:(id:string)=>request<ConversationDetail>(`/conversations/${id}`),
