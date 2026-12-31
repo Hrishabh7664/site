@@ -23,6 +23,7 @@ import { notificationRoutes, setNotificationIO } from "./notifications.js";
 import { drainMediaCleanup } from "./services/mediaCleanup.js";
 import { recordAbandonedMatch, recordMatchResult, ResultError, interruptFailedMatches } from "./gameResults.js";
 import { gamingRankingRoutes } from './gamingRankings.js';
+import { tournamentRoutes } from './tournaments.js';
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
@@ -135,13 +136,7 @@ app.post('/api/chess/:id/rematch',auth,async(req:AuthRequest,reply)=>{
     return failure(error,reply);
   }
 });
-app.get('/api/tournaments',auth,async()=>{const found=await pool.query("SELECT id,title,game_id AS \"gameId\",starts_at AS \"startsAt\",status,rules FROM tournaments WHERE status IN ('scheduled','open') ORDER BY starts_at LIMIT 100");return {items:found.rows};});
-app.post('/api/tournaments/:id/join',auth,async(req:AuthRequest,reply)=>{const id=z.string().uuid().safeParse((req.params as {id:string}).id);if(!id.success)return reply.code(400).send({error:{code:'INVALID_TOURNAMENT'}});
-  const client=await pool.connect();try{await client.query('BEGIN');const found=await client.query("SELECT status,rules FROM tournaments WHERE id=$1 FOR UPDATE",[id.data]);if(!found.rowCount||found.rows[0].status!=='open'){await client.query('ROLLBACK');return reply.code(409).send({error:{code:'TOURNAMENT_CLOSED'}});}
-    const count=await client.query('SELECT count(*)::int AS count FROM tournament_entries WHERE tournament_id=$1',[id.data]);if(count.rows[0].count>=Number(found.rows[0].rules.maxEntrants)){await client.query('ROLLBACK');return reply.code(409).send({error:{code:'TOURNAMENT_FULL'}});}
-    await client.query('INSERT INTO tournament_entries(tournament_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[id.data,req.player.id]);await client.query('COMMIT');return {ok:true};
-  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
-});
+tournamentRoutes(app);
 app.get("/api/rooms",auth,async(req:any)=>({rooms:await listRooms(String(req.query.gameId??""))}));
 app.get("/api/rooms/code/:code",auth,async(req:any,reply)=>{const room=await getRoom(String(req.params.code).toUpperCase());return room??reply.code(404).send({error:{code:"ROOM_NOT_FOUND",message:"Room not found or expired."}});});
 app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=(await availableGames()).find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||!allowsRoomMap(game,p.data.map)||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);if(room.gameId!=="tankwars"||room.visibility==="public")io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});

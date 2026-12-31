@@ -6,6 +6,7 @@ import {audit,transaction} from './adminRoutes.js';
 import {gameList,closeWaitingRoom} from './services/roomService.js';
 import {autoJoinDefaults,invalidateAcademicMemberships} from './services/communityService.js';
 import {lockGamingRankings,updateGamingRankings} from './gamingRankings.js';
+import {insertTournament,tournamentDefinition,validTournamentSchedule} from './tournaments.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
 const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
@@ -100,15 +101,31 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
     const changed=await transaction(async client=>{const found=await client.query('UPDATE posts SET pinned_at=CASE WHEN $3 THEN now() ELSE NULL END WHERE id=$1 AND community_id=$2 AND deleted_at IS NULL RETURNING id',[body.data.postId,id.data,body.data.pinned]);if(!found.rowCount)return false;
       await audit(client,actor(request),body.data.pinned?'pin_post':'unpin_post','post',body.data.postId,body.data.reason);return true;});return changed?{ok:true}:fail(reply,404,'POST_NOT_FOUND');
   });
-  app.get('/tournaments',async()=>{const found=await pool.query('SELECT t.id,t.title,t.game_id AS "gameId",t.starts_at AS "startsAt",t.status,t.rules,count(e.user_id)::int AS entries FROM tournaments t LEFT JOIN tournament_entries e ON e.tournament_id=t.id GROUP BY t.id ORDER BY t.starts_at DESC LIMIT 100');return {items:found.rows};});
+  app.get('/tournaments',async()=>{const found=await pool.query(`SELECT t.id,t.title,t.game_id AS "gameId",t.starts_at AS "startsAt",t.status,t.rules,
+    t.scope,t.branch,t.team_size AS "teamSize",t.registration_deadline AS "registrationDeadline",count(e.user_id)::int AS entries
+    FROM tournaments t LEFT JOIN tournament_entries e ON e.tournament_id=t.id GROUP BY t.id ORDER BY t.starts_at DESC LIMIT 100`);return {items:found.rows};});
   app.post('/tournaments',async(request,reply)=>{
-    const body=z.object({title:z.string().trim().min(3).max(120),gameId:z.enum(['slither','paperio','chess','tankwars']),startsAt:z.string().datetime(),rules:z.object({maxEntrants:z.number().int().min(2).max(128),format:z.enum(['single_elimination','round_robin']),notes:z.string().max(2000).default('')}),reason}).strict().safeParse(request.body);if(!body.success||new Date(body.data.startsAt).getTime()<=Date.now())return fail(reply,400,'INVALID_INPUT');
-    const created=await transaction(async client=>{const found=await client.query('INSERT INTO tournaments(title,game_id,starts_at,rules,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id',[body.data.title,body.data.gameId,body.data.startsAt,JSON.stringify(body.data.rules),actor(request)]);
-      await audit(client,actor(request),'tournament_create','tournament',found.rows[0].id,body.data.reason);return found.rows[0];});return reply.code(201).send(created);
+    const body=tournamentDefinition.extend({scope:z.enum(['college','branch']).default('college'),branch:z.string().trim().min(1).max(40).optional(),reason})
+      .strict().safeParse(request.body);
+    if(!body.success||!validTournamentSchedule(body.data)||(body.data.scope==='branch')!==Boolean(body.data.branch))return fail(reply,400,'INVALID_INPUT');
+    const id=await transaction(async client=>{
+      if(body.data.branch){
+        const branch=await client.query('SELECT 1 FROM users WHERE lower(branch)=lower($1) LIMIT 1',[body.data.branch]);
+        if(!branch.rowCount)return null;
+      }
+      const id=await insertTournament(client,actor(request),body.data);
+      await audit(client,actor(request),'tournament_create','tournament',id,body.data.reason,{scope:body.data.scope,teamSize:body.data.teamSize});
+      return id;
+    });
+    return id?reply.code(201).send({id}):fail(reply,400,'UNKNOWN_BRANCH');
   });
   app.patch('/tournaments/:id',async(request,reply)=>{
-    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({status:z.enum(['scheduled','open','cancelled']),startsAt:z.string().datetime().optional(),reason,confirm:z.literal('UPDATE')}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
-    const changed=await transaction(async client=>{const found=await client.query("UPDATE tournaments SET status=$2,starts_at=coalesce($3,starts_at) WHERE id=$1 AND status IN ('scheduled','open') RETURNING id",[id.data,body.data.status,body.data.startsAt??null]);if(!found.rowCount)return false;
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({status:z.enum(['scheduled','open','cancelled']),startsAt:z.iso.datetime().optional(),
+      registrationDeadline:z.iso.datetime().optional(),reason,confirm:z.literal('UPDATE')}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const changed=await transaction(async client=>{const found=await client.query(`UPDATE tournaments SET status=$2,starts_at=coalesce($3,starts_at),
+      registration_deadline=coalesce($4,registration_deadline) WHERE id=$1 AND status IN ('scheduled','open')
+        AND coalesce($4,registration_deadline,starts_at)<=coalesce($3,starts_at)
+      RETURNING id`,[id.data,body.data.status,body.data.startsAt??null,body.data.registrationDeadline??null]);if(!found.rowCount)return false;
       await audit(client,actor(request),'tournament_update','tournament',id.data,body.data.reason,{status:body.data.status});return true;});return changed?{ok:true}:fail(reply,409,'TOURNAMENT_NOT_EDITABLE');
   });
 };

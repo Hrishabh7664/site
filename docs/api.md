@@ -29,3 +29,7 @@ See [notifications.md](notifications.md) for notification types, preferences, an
 ## Arcade rankings
 
 `GET /api/leaderboards/gaming` returns the authenticated student's eligible view of trusted Arcade results. See the [filters, pagination and privacy contract](gaming-rankings.md#api-and-access).
+
+## Tournaments
+
+See the [tournament registration, invitation and authorization contract](tournaments.md).

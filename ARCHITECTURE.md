@@ -20,7 +20,7 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | Gaming leaderboards | implemented | [Guild Arcade rankings](docs/gaming-rankings.md), trusted result aggregation and persisted Chess Elo |
 | Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |
 | Dedicated game server | verified locally for four game transports and simulations, two routed instances, and transactional result persistence | `apps/game-server/src/`, `apps/server/src/gameResults.ts`, `apps/server/migrations/0018_game_matches.sql` |
-| Tournaments | partial | Guild Master scheduling and student enrollment exist. Brackets and trusted advancement are pending |
+| Tournaments | partial | [Scoped scheduling, individual and team registration](docs/tournaments.md). Brackets and trusted advancement are pending |
 
 ## Runtime and dependency direction
 
@@ -47,7 +47,7 @@ The lobby coordinates rooms, readiness and handoff. Room admission checks the st
 
 **verified:** `/api/session/result` rejects browser submissions with HTTP 403. The game server computes results and submits them through the authenticated internal API. PostgreSQL stores match and participant rows transactionally with a digest for idempotency. `/api/matches` returns a student's own history. The Arcade rankings reuse completed results and update persisted Chess Elo within the result transaction.
 
-The current tournament routes support scheduling and enrollment. Bracket progression and its connection to trusted results are future milestones.
+The [tournament routes](docs/tournaments.md) support scoped scheduling and individual or team registration. Bracket progression and its connection to trusted results are future milestones.
 
 ## Data ownership and migrations
 
