@@ -148,6 +148,8 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
   const publication={item:{body:'Club event fixture',category:'software',format:'event',eventAt:new Date(Date.now()+86400000).toISOString()},reason};
   expect((await request.post('/api/admin/tech-club/publications',{headers:headHeaders,data:publication})).status()).toBe(403);
   expect((await request.post('/api/admin/tech-club/publications',{headers,data:publication})).status()).toBe(201);
+  const nextEvent=await request.get('/api/tech-hub?sort=upcoming&limit=1',{headers:headHeaders});
+  expect((await nextEvent.json()).items[0].body).toBe(publication.item.body);
   expect((await request.post(`/api/admin/users/${member.user.id}/action`,{headers,data:{action:'role',role:'tech_club_admin',reason}})).status()).toBe(400);
   const search = await request.get('/api/posts',{headers:headHeaders,params:{q:topic}});
   expect(JSON.stringify(await search.json())).not.toContain(topic);
@@ -198,7 +200,12 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
     startsAt:new Date(Date.now()+86400000).toISOString(),rules:{maxEntrants:8,format:'single_elimination'},reason}});
   expect(tournament.status()).toBe(201);
   const tournamentId = (await tournament.json()).id;
+  const upcoming=await request.get('/api/tournaments?upcoming=true',{headers:headHeaders});
+  expect((await upcoming.json()).items).toContainEqual(expect.objectContaining({id:tournamentId}));
   expect((await request.patch(`/api/admin/tournaments/${tournamentId}`,{headers,data:{status:'cancelled',confirm:'UPDATE',reason}})).status()).toBe(200);
+  expect((await request.patch('/api/admin/settings/announcement',{headers,data:{value:'Campus hours have changed.',reason}})).status()).toBe(200);
+  const campus=await request.get('/api/campus/highlights',{headers:headHeaders});
+  expect((await campus.json()).announcement).toBe('Campus hours have changed.');
   expect((await request.patch('/api/admin/settings/announcement',{headers,data:{value:'',reason}})).status()).toBe(200);
   const audit = await request.get('/api/admin/audit',{headers});
   expect((await audit.json()).items).toContainEqual(expect.objectContaining({action:'tournament_update',targetId:tournamentId}));

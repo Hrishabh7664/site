@@ -40,6 +40,7 @@ export function discoveryRoutes(app:FastifyInstance){
       d.hobbies,d.games,d.technical_interests AS "technicalInterests",d.career_goals AS "careerGoals",d.personality_preferences AS "personalityPreferences"
       FROM discovery_preferences d JOIN users u ON u.id=d.user_id
       WHERE d.opt_in AND u.id<>$1 AND u.privacy_profile='college' AND (u.email_verified_at IS NOT NULL OR u.access_approved_at IS NOT NULL)
+      AND u.banned_at IS NULL AND (u.suspended_until IS NULL OR u.suspended_until<=now())
       AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocked_id=$1 AND b.blocker_id=u.id))
       AND NOT EXISTS(SELECT 1 FROM friendships f WHERE f.user_low=least($1::uuid,u.id) AND f.user_high=greatest($1::uuid,u.id))
       AND NOT EXISTS(SELECT 1 FROM friend_requests r WHERE r.status='pending' AND ((r.sender_id=$1 AND r.receiver_id=u.id) OR (r.sender_id=u.id AND r.receiver_id=$1)))

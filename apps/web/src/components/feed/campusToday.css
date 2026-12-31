@@ -1,0 +1,28 @@
+.campus-feed-layout {
+  grid-template-areas: "intro today" "feed today";
+  row-gap: 0;
+}
+.campus-feed-layout .feed-intro { grid-area: intro; min-width: 0; }
+.campus-feed-layout .feed-column { grid-area: feed; min-width: 0; }
+.campus-today { grid-area: today; padding-top: 28px; min-width: 0; }
+.campus-today-panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--chrome); }
+.campus-today summary { padding: 16px; font-size: 16px; font-weight: 700; cursor: pointer; }
+.campus-today section { display: grid; gap: 8px; padding: 13px 16px; border-top: 1px solid var(--line); }
+.campus-today h2, .campus-today ul, .campus-today ol, .campus-today p { margin: 0; }
+.campus-today h2 { font-size: 13px; }
+.campus-today ul { list-style: none; padding: 0; }
+.campus-today ol { padding-left: 1.2rem; }
+.campus-today li + li { margin-top: 8px; }
+.campus-today li, .campus-today p { overflow-wrap: anywhere; font-size: 13px; }
+.campus-today small { display: block; color: var(--muted); }
+.campus-today a, .campus-text-button { width: fit-content; color: var(--accent); font-size: 13px; }
+.campus-text-button { padding: 0; border: none; background: none; text-align: left; }
+.campus-today a:hover, .campus-text-button:hover { text-decoration: underline; }
+.campus-today-panel > p { padding: 0 16px 12px; }
+.campus-announcement { white-space: pre-wrap; }
+.campus-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.feed-column { scroll-margin-top: 90px; }
+@media(max-width: 900px) {
+  .campus-feed-layout { display: block; }
+  .campus-today { padding: 0 0 16px; }
+}

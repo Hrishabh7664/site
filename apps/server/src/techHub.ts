@@ -44,19 +44,20 @@ async function detail(id:string,user:{id:string;role:string}){
 export function techHubRoutes(app:FastifyInstance){
   app.get('/api/tech-hub',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;
-    const parsed=z.object({category:category.optional(),format:format.optional(),sort:z.enum(['recent','trending']).default('recent'),cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(30).default(20)}).safeParse(request.query);
+    const parsed=z.object({category:category.optional(),format:format.optional(),sort:z.enum(['recent','trending','upcoming']).default('recent'),cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(30).default(20)}).safeParse(request.query);
     if(!parsed.success)return fail(reply,400,'INVALID_QUERY');const cursor=decode(parsed.data.cursor);if(cursor===false)return fail(reply,400,'INVALID_CURSOR');const {sort,limit}=parsed.data;
-    const found=await pool.query(`WITH ranked AS (SELECT p.id,p.created_at,
+    const found=await pool.query(`WITH ranked AS (SELECT p.id,p.created_at,t.event_at,
       ((SELECT coalesce(sum(v.value),0)::int FROM post_votes v WHERE v.post_id=p.id)+(SELECT count(*)::int FROM post_comments pc WHERE pc.post_id=p.id AND pc.deleted_at IS NULL)*2) AS score
       FROM tech_hub_items t JOIN posts p ON p.id=t.post_id JOIN communities c ON c.id=p.community_id
       LEFT JOIN community_memberships m ON m.community_id=c.id AND m.user_id=$1
       WHERE p.deleted_at IS NULL AND (c.visibility='public' OR m.id IS NOT NULL)
+      ${sort==='upcoming'?"AND t.format='event' AND t.event_at>=now()":''}
       AND ($2::text IS NULL OR t.category=$2) AND ($3::text IS NULL OR t.format=$3)
       AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=p.author_id) OR (b.blocked_id=$1 AND b.blocker_id=p.author_id))
-    ), anchor AS (SELECT id,created_at,score FROM ranked WHERE id=$4::uuid)
+    ), anchor AS (SELECT id,created_at,score,event_at FROM ranked WHERE id=$4::uuid)
     SELECT r.id FROM ranked r LEFT JOIN anchor a ON true WHERE $4::uuid IS NULL OR
-      ${sort==='trending'?'(r.score,r.created_at,r.id)<(a.score,a.created_at,a.id)':'(r.created_at,r.id)<(a.created_at,a.id)'}
-    ORDER BY ${sort==='trending'?'r.score DESC,':''}r.created_at DESC,r.id DESC LIMIT $5`,[user.id,parsed.data.category??null,parsed.data.format??null,cursor,limit+1]);
+      ${sort==='upcoming'?'(r.event_at,r.id)>(a.event_at,a.id)':sort==='trending'?'(r.score,r.created_at,r.id)<(a.score,a.created_at,a.id)':'(r.created_at,r.id)<(a.created_at,a.id)'}
+    ORDER BY ${sort==='upcoming'?'r.event_at,r.id':(sort==='trending'?'r.score DESC,':'')+'r.created_at DESC,r.id DESC'} LIMIT $5`,[user.id,parsed.data.category??null,parsed.data.format??null,cursor,limit+1]);
     const page=found.rows.slice(0,limit);const items=await Promise.all(page.map(row=>detail(row.id,user)));
     return {items:items.filter(Boolean),nextCursor:found.rows.length>limit?encode(page.at(-1).id):null};
   });

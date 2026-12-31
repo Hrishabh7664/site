@@ -8,6 +8,7 @@ import { adminAuthRoutes } from './adminAuth.js';
 import { adminRoutes,setAdminIO } from './adminRoutes.js';
 import {adminOperations} from './adminOperations.js';
 import {setting} from './platformPolicy.js';
+import {campusHighlightRoutes} from './campusHighlights.js';
 import { jwtSecret } from "./config.js";
 import { profileRoutes } from "./profile.js";
 import { communityRoutes } from "./community.js";
@@ -64,6 +65,7 @@ app.get("/api/games",async()=>availableGames());
 gamingRankingRoutes(app);
 academicRoutes(app);
 reputationRoutes(app);
+campusHighlightRoutes(app);
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
 app.get('/api/chess/current',auth,async(req:AuthRequest)=>{
   const code=await redis.get(`userRoom:${req.player.id}`);

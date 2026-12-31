@@ -16,6 +16,7 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | Discovery | `GET/PUT /discovery/me`, `GET /discovery/recommendations`, `GET /discovery/groups` |
 | Tech Club | `GET/POST /tech-hub`, `GET/PATCH/DELETE /tech-hub/:id`, `GET /tech-hub/member-chat`, `POST /admin/tech-club/publications`, `POST /admin/communities/:id/tech-membership`. See [Tech Club permissions](tech-club-permissions.md). |
 | Moderation appeals | `POST /auth/appeals/request` sends a mailbox challenge for eligible restrictions. `POST /auth/appeals` consumes the code and files one appeal per restriction. Guild Master reviews with `GET /admin/appeals` and `POST /admin/appeals/:id/decision`. |
+| Campus highlights | `GET /campus/highlights` returns the Guild Master announcement and up to three communities by eligible posts during the past week. The feed also uses the existing confession, trending post, ranking and discovery endpoints, `GET /tournaments?upcoming=true` and `GET /tech-hub?sort=upcoming`. |
 | Notifications | `GET /notifications`, `/notifications/unread-count`, `/notifications/preferences`; `POST /notifications/:id/read`, `/notifications/read-all`; `PUT /notifications/preferences` |
 
 Validation failures and authorization failures return an `error` object with `code` and `message`. Integration tests in `apps/server/tests` exercise request bodies, authorization, and response shapes. The Socket.IO arcade handshake uses the same access token as the website.
@@ -45,3 +46,7 @@ See the [rankings, accepted answers and achievement authorization contract](repu
 ## Message requests
 
 A direct chat with a discoverable non-friend starts as a pending request. The sender can send one text message of up to 1,000 characters. The recipient sees it in their requests inbox and can accept, decline, block or report it. Presence, typing, read receipts, attachments, game invitations and subsequent messages become available on acceptance. Starting a new request is limited to ten recipients per account in 24 hours. Prior conversations and group access continue to use their existing rules.
+
+## Campus highlights
+
+The feed displays the current Guild Master announcement from platform settings and community activity over seven days. Its other sections query the scoped tournament schedule, public Tech Club events, trusted Arcade standings, consented academic rankings and the existing opt-in student discovery service. An entry appears only when its source API has eligible data for the viewer.

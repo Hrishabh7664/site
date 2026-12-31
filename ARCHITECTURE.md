@@ -12,6 +12,7 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | Campus feed | verified locally (posts and comments) | `apps/server/src/posts.ts`, `apps/server/migrations/0007_social_posts.sql`, `apps/web/src/components/feed/FeedPage.tsx` |
 | Discussion forums | verified locally (community-scoped posts) | Community pages use the same feed routes, membership checks, and post records |
 | Tech Club | authenticated college discussion with member publishing and chat | [Tech Club permissions](docs/tech-club-permissions.md) |
+| Campus highlights | authenticated feed summaries with existing content and visibility rules | `apps/server/src/campusHighlights.ts`, `apps/web/src/components/feed/CampusToday.tsx`, [API contract](docs/api.md#campus-highlights) |
 | College Corner | verified locally | `apps/server/src/collegeCorner.ts`, `apps/server/migrations/0012_college_corner.sql`, `apps/web/src/components/corner/` |
 | Confessions | verified locally | `apps/server/src/confessions.ts`, `apps/server/migrations/0011_confessions.sql`, `apps/web/src/components/confessions/` |
 | Student discovery | verified locally | `apps/server/src/discovery.ts`, `apps/server/migrations/0013_discovery.sql`, `apps/web/src/components/discovery/` |

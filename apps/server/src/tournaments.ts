@@ -148,9 +148,13 @@ export function tournamentRoutes(app: FastifyInstance) {
   app.get('/api/tournaments',async(request,reply)=>{
     try {
       const user=await viewer(app,request);
+      const parsed=z.object({upcoming:z.literal('true').optional(),limit:z.coerce.number().int().min(1).max(100).default(100)}).safeParse(request.query);
+      if(!parsed.success)return reply.code(400).send({error:{code:'INVALID_QUERY'}});
+      const upcoming=parsed.data.upcoming==='true';
       const { rows } = await pool.query(`SELECT ${tournamentColumns} ${tournamentAccess}
-        ORDER BY (t.status IN ('open','scheduled','running')) DESC, t.starts_at DESC, t.id LIMIT 100`,
-      [user.id,user.branch,user.role]);
+        ${upcoming?"AND t.status IN ('open','scheduled') AND t.starts_at>=now() ORDER BY t.starts_at,t.id":
+          "ORDER BY (t.status IN ('open','scheduled','running')) DESC,t.starts_at DESC,t.id"}
+        LIMIT $4`,[user.id,user.branch,user.role,parsed.data.limit]);
       return {items:rows};
     } catch(error) { return failure(reply,error); }
   });

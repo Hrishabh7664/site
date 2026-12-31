@@ -37,9 +37,10 @@ export function academicRoutes(app:FastifyInstance){
     const user=await session(app,request);
     if(!user)return unavailable(reply,401,'UNAUTHORIZED');
     const filter=z.object({branch:z.string().trim().min(1).max(40).optional(),
-      year:z.coerce.number().int().min(1).max(8).optional(),semester:semester.optional()}).strict().safeParse(request.query);
+      year:z.coerce.number().int().min(1).max(8).optional(),semester:semester.optional(),
+      limit:z.coerce.number().int().min(1).max(50).default(50)}).strict().safeParse(request.query);
     if(!filter.success)return unavailable(reply,400,'INVALID_ACADEMIC_FILTER');
-    const {branch,year,semester:term}=filter.data;
+    const {branch,year,semester:term,limit}=filter.data;
     const result=await pool.query(`WITH records AS (
       SELECT DISTINCT ON(r.user_id) r.* FROM academic_official_records r
       WHERE ($2::text IS NULL OR lower(r.branch)=lower($2)) AND ($3::int IS NULL OR r.academic_year=$3)
@@ -52,7 +53,7 @@ export function academicRoutes(app:FastifyInstance){
       r.semester,r.sgpa::float8 AS sgpa,e.user_id IS NOT NULL AS elite,
       row_number() OVER(ORDER BY r.sgpa DESC,r.semester DESC,r.user_id)::int AS position
     FROM records r LEFT JOIN academic_campus_elite e ON e.user_id=r.user_id
-    ORDER BY position LIMIT 50`,[user.id,branch??null,year??null,term??null]);
+    ORDER BY position LIMIT $5`,[user.id,branch??null,year??null,term??null,limit]);
     return reply.header('Cache-Control','private, no-store').send({items:result.rows});
   });
 }
