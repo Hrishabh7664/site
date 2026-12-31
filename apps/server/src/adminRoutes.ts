@@ -151,6 +151,10 @@ export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
     if(['suspend','ban','revoke_sessions'].includes(data.action)&&data.confirm!==data.action.toUpperCase())return fail(reply,409,'CONFIRM_ACTION');
     if(data.action==='role'&&!data.role||data.action==='flair'&&data.flair===undefined||data.action==='suspend'&&!data.hours)return fail(reply,400,'INVALID_INPUT');
     if(data.action==='flair'&&data.flair?.toLowerCase()==='guild master')return fail(reply,403,'RESERVED_FLAIR');
+    if(data.action==='flair'&&data.flair?.toLowerCase()!=='campus head'){
+      const reserved=await pool.query('SELECT 1 FROM achievement_catalog WHERE lower(label)=lower($1)',[data.flair??'']);
+      if(reserved.rowCount)return fail(reply,403,'USE_ACHIEVEMENT_REVIEW');
+    }
     if(data.action==='role'||data.action==='flair'){
       const identity=await pool.query('SELECT email FROM users WHERE id=$1',[id.data]);
       const head=/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)?@tsdcem\.ac\.in$/.test(String(identity.rows[0]?.email??'').toLowerCase());

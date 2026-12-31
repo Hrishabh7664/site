@@ -3,6 +3,7 @@ import { api, request } from '../../services/api';
 import type {Game} from '../../services/types';
 import GamingRankingsPanel from '../gaming/GamingRankingsPanel';
 import FlairBadge from './FlairBadge';
+import CommunityRankings from './CommunityRankings';
 import './academicRankings.css';
 
 type Entry = {id:string;visibleName:string;flair:string|null;branch:string;academicYear:number|null;semester:number;sgpa:number;elite:boolean;position:number};
@@ -13,6 +14,7 @@ export default function AcademicRankings(){
   const [entries,setEntries]=useState<Entry[]|null>(null);
   const [error,setError]=useState('');
   const [games,setGames]=useState<Game[]|null>(null);
+  const [community,setCommunity]=useState(false);
   useEffect(()=>{
     const controller=new AbortController();
     const filters=new URLSearchParams();
@@ -26,8 +28,9 @@ export default function AcademicRankings(){
     return ()=>controller.abort();
   },[branch,year,term]);
   return <section className="page-wrap academic-rankings">
-    <header><h1>Leaderboards</h1><button type="button" onClick={()=>
+    <header><h1>Leaderboards</h1><button type="button" aria-pressed={community} onClick={()=>setCommunity(value=>!value)}>{community?'Academic rankings':'Community rankings'}</button><button type="button" onClick={()=>
       void api.games().then(setGames).catch(cause=>setError((cause as Error).message))}>Arcade rankings</button></header>
+    {community?<CommunityRankings/>:<>
     <h2>Academic Top 50</h2>
     <div className="academic-filters">
       <label>Branch<input value={branch} placeholder="All branches" maxLength={40} onChange={event=>setBranch(event.target.value)}/></label>
@@ -44,9 +47,9 @@ export default function AcademicRankings(){
         <thead><tr><th scope="col">Rank</th><th scope="col">Student</th><th scope="col">Branch</th>
           <th scope="col">Year</th><th scope="col">Semester</th><th scope="col">SGPA</th></tr></thead>
         <tbody>{entries.map(row=><tr key={row.id}><td>{row.position}</td>
-          <th scope="row">{row.visibleName} <FlairBadge flair={row.flair}/> {row.elite&&<FlairBadge flair="Campus Elite"/>}</th>
+          <th scope="row">{row.visibleName} <FlairBadge flair={row.flair}/> {row.elite&&row.flair!=='Campus Elite'&&<FlairBadge flair="Campus Elite"/>}</th>
           <td>{row.branch.toUpperCase()}</td><td>{row.academicYear??'—'}</td><td>{row.semester}</td><td>{row.sgpa.toFixed(2)}</td></tr>)}</tbody>
-      </table></div>}
+      </table></div>}</>}
     {games&&<GamingRankingsPanel games={games} onClose={()=>setGames(null)}/>}
   </section>;
 }

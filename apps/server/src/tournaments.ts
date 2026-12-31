@@ -69,7 +69,7 @@ function failure(reply: FastifyReply, error: unknown) {
 }
 
 async function verifiedViewer(id:string){
-  const { rows } = await pool.query<Viewer>(`SELECT id,branch,role,username,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users
+  const { rows } = await pool.query<Viewer>(`SELECT id,branch,role,username,visible_name AS "displayName",avatar_url AS "avatarUrl",guild_primary_flair(id,flair) AS flair FROM users
     WHERE id=$1 AND email_verified_at IS NOT NULL AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now())`,[id]);
   return rows[0];
 }

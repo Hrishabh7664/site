@@ -25,6 +25,7 @@ import { recordAbandonedMatch, recordMatchResult, ResultError, interruptFailedMa
 import { gamingRankingRoutes } from './gamingRankings.js';
 import { canWatchTournament, tournamentRoutes } from './tournaments.js';
 import { academicRoutes } from './academic.js';
+import { reputationRoutes } from './reputation.js';
 import { BracketError, reviewTournamentDeadlines, setBracketIO } from './tournamentBrackets.js';
 import { Server } from "socket.io";
 import { z } from "zod";
@@ -62,6 +63,7 @@ app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.p
 app.get("/api/games",async()=>availableGames());
 gamingRankingRoutes(app);
 academicRoutes(app);
+reputationRoutes(app);
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
 app.get('/api/chess/current',auth,async(req:AuthRequest)=>{
   const code=await redis.get(`userRoom:${req.player.id}`);
@@ -107,7 +109,7 @@ app.post('/api/matches/:id/report',auth,async(req:AuthRequest,reply)=>{const mat
 app.post('/api/chess/:id/rematch',auth,async(req:AuthRequest,reply)=>{
   const match=z.string().uuid().safeParse((req.params as {id:string}).id);
   if(!match.success)return reply.code(400).send({error:{code:'INVALID_MATCH'}});
-  const result=await pool.query(`SELECT m.mode,u.id,u.username,u.visible_name AS "displayName",u.avatar_url AS "avatarUrl",u.flair
+  const result=await pool.query(`SELECT m.mode,u.id,u.username,u.visible_name AS "displayName",u.avatar_url AS "avatarUrl",guild_primary_flair(u.id,u.flair) AS flair
     FROM game_matches m JOIN game_match_participants p ON p.match_id=m.id JOIN users u ON u.id=p.user_id
     WHERE m.id=$1 AND m.game_id='chess' AND m.status='completed' AND u.banned_at IS NULL
       AND (u.suspended_until IS NULL OR u.suspended_until<=now())
@@ -183,7 +185,7 @@ async function leaveArcade(userId:string,socketId:string){
   await leaveCurrent(userId,'disconnected');
   await broadcastPresence();
 }
-io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id?:string;sub?:string;jti:string}>(token);const result=await pool.query('SELECT id,(\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username,name,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users WHERE id=$1 AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now()) AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions WHERE id=$2 AND user_id=users.id AND revoked_at IS NULL AND expires_at>now())',[claims.id??claims.sub,claims.jti]);const account=result.rows[0];if(!account?.name||!account?.displayName)throw new Error();delete account.name;socket.data.user=account as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
+io.use(async(socket,next)=>{try{const token=socket.handshake.auth?.token;if(!token)throw new Error();const claims=app.jwt.verify<{id?:string;sub?:string;jti:string}>(token);const result=await pool.query('SELECT id,(\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username,name,visible_name AS "displayName",avatar_url AS "avatarUrl",guild_primary_flair(id,flair) AS flair FROM users WHERE id=$1 AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now()) AND (email_verified_at IS NOT NULL OR access_approved_at IS NOT NULL) AND EXISTS (SELECT 1 FROM user_sessions WHERE id=$2 AND user_id=users.id AND revoked_at IS NULL AND expires_at>now())',[claims.id??claims.sub,claims.jti]);const account=result.rows[0];if(!account?.name||!account?.displayName)throw new Error();delete account.name;socket.data.user=account as PlayerSummary;next();}catch{next(new Error("unauthorized"));}});
 io.on("connection",socket=>{const user=socket.data.user as PlayerSummary;socket.join(`user:${user.id}`);const sockets=userSockets.get(user.id)??new Set<string>();sockets.add(socket.id);userSockets.set(user.id,sockets);
  if(sockets.size===1)void (async()=>{
    await redis.multi().sadd('presence:users',user.id).expire('presence:users',86400).exec();

@@ -108,6 +108,14 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
     await mobile.goto('/leaderboards');
     await expect(mobile.getByText('No verified academic records with consent match these filters.')).toBeVisible();
   }finally{await phone.close();}
+  const studentAward=`/api/admin/users/${member.user.id}/achievements/event_participation`;
+  expect((await request.put(studentAward,{headers:headHeaders,data:{action:'grant',reason}})).status()).toBe(403);
+  expect((await request.put(studentAward,{headers,data:{action:'grant',reason}})).status()).toBe(200);
+  const awardedProfile=await request.get('/api/profile/'+member.user.id,{headers:headHeaders});
+  expect((await awardedProfile.json()).achievements).toContain('Event Participation');
+  expect((await request.put(studentAward,{headers,data:{action:'revoke',reason}})).status()).toBe(200);
+  const updatedProfile=await request.get('/api/profile/'+member.user.id,{headers:headHeaders});
+  expect((await updatedProfile.json()).achievements).not.toContain('Event Participation');
   const warning = await request.post(`/api/admin/users/${head.user.id}/action`,{headers,data:{action:'warn',reason}});
   expect(warning.status()).toBe(200);
   const history = await request.get(`/api/admin/users/${head.user.id}/history`,{headers});

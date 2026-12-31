@@ -36,7 +36,7 @@ export function discoveryRoutes(app:FastifyInstance){
   app.get('/api/discovery/recommendations',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const profile=await own(user.id);if(!profile.optIn||profile.privacyProfile!=='college')return fail(reply,403,'DISCOVERY_OPT_IN_REQUIRED');
     const parsed=z.object({mode:z.enum(['daily','all']).default('daily')}).safeParse(request.query);if(!parsed.success)return fail(reply,400,'INVALID_QUERY');
-    const found=await pool.query(`SELECT u.id,u.visible_name AS "visibleName",u.avatar_url AS "avatarUrl",u.flair,u.branch,u.interests,u.skills,
+    const found=await pool.query(`SELECT u.id,u.visible_name AS "visibleName",u.avatar_url AS "avatarUrl", guild_primary_flair(u.id,u.flair) AS flair,u.branch,u.interests,u.skills,
       d.hobbies,d.games,d.technical_interests AS "technicalInterests",d.career_goals AS "careerGoals",d.personality_preferences AS "personalityPreferences"
       FROM discovery_preferences d JOIN users u ON u.id=d.user_id
       WHERE d.opt_in AND u.id<>$1 AND u.privacy_profile='college' AND (u.email_verified_at IS NOT NULL OR u.access_approved_at IS NOT NULL)

@@ -22,6 +22,7 @@ function encode(id:string){return Buffer.from(id).toString('base64url');}
 async function detail(id:string,user:{id:string;role:string}){
   const found=await pool.query(`SELECT p.id,p.body,p.created_at AS "createdAt",p.updated_at AS "updatedAt",p.author_id AS "authorId",
     CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "authorName",
+    CASE WHEN u.privacy_profile='private' THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS "authorFlair",
     t.category,t.format,t.github_url AS "githubUrl",t.event_at AS "eventAt",t.team_size AS "teamSize",
     (SELECT coalesce(sum(v.value),0)::int FROM post_votes v WHERE v.post_id=p.id) AS score,
     (SELECT count(*)::int FROM post_comments pc WHERE pc.post_id=p.id AND pc.deleted_at IS NULL) AS "commentCount",

@@ -37,3 +37,7 @@ See the [tournament registration, invitation and authorization contract](tournam
 ## Academic rankings
 
 See the [academic review, consent and publication contract](academic-rankings.md#api).
+
+## Community reputation
+
+See the [rankings, accepted answers and achievement authorization contract](reputation-achievements.md#api-and-database).

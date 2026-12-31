@@ -75,7 +75,7 @@ export async function listGamingRankings(viewerId: string, options: Filters) {
     stats AS (${metrics}),
     viewer AS (SELECT branch FROM users WHERE id=$4),
     eligible AS (
-      SELECT u.id, u.visible_name AS "visibleName", u.avatar_url AS "avatarUrl", u.flair, u.username,
+      SELECT u.id, u.visible_name AS "visibleName", u.avatar_url AS "avatarUrl", guild_primary_flair(u.id,u.flair) AS flair, u.username,
         s.matches, s.wins, s.losses, s.draws, s.win_percentage AS "winPercentage",
         s.highest_score AS "highestScore", s.total_score AS "totalScore", s.points,
         CASE WHEN $1='chess' THEN c.rating ELSE NULL END AS rating,

@@ -51,7 +51,7 @@ async function summaries(ids:string[],userId:string){
   const found=await pool.query(`SELECT p.id,p.kind,p.body,p.anonymous,p.created_at AS "createdAt",p.updated_at AS "updatedAt",p.pinned_at AS "pinnedAt",
     CASE WHEN p.anonymous THEN NULL ELSE p.author_id END AS "authorId",
     CASE WHEN p.anonymous THEN NULL ELSE u.visible_name END AS "authorName",
-    CASE WHEN p.anonymous THEN NULL ELSE u.flair END AS "authorFlair",
+    CASE WHEN p.anonymous THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS "authorFlair",
     CASE WHEN p.anonymous THEN NULL ELSE u.avatar_url END AS "authorAvatarUrl",
     c.slug AS "communitySlug",c.name AS "communityName",m.role AS "viewerCommunityRole",
     coalesce(p.author_id=$1,false) OR EXISTS(SELECT 1 FROM anonymous_post_authors a WHERE a.post_id=p.id AND a.user_id=$1) AS "viewerIsAuthor",
@@ -163,8 +163,10 @@ export function postRoutes(app:FastifyInstance){
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
     const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');if(!canRead(post))return error(reply,403,'COMMUNITY_PRIVATE');if(!canInteract(post))return error(reply,403,'MEMBERSHIP_REQUIRED');
     const parsed=voteBody.safeParse(request.body);if(!parsed.success)return error(reply,400,'INVALID_VOTE');
+    if(parsed.data.value!==0&&await isOwner(post,user.id))return error(reply,403,'SELF_VOTE');
     if(parsed.data.value===0)await pool.query('DELETE FROM post_votes WHERE post_id=$1 AND user_id=$2',[id,user.id]);
-    else await pool.query('INSERT INTO post_votes(post_id,user_id,value) VALUES($1,$2,$3) ON CONFLICT(post_id,user_id) DO UPDATE SET value=EXCLUDED.value',[id,user.id,parsed.data.value]);
+    else await pool.query(`INSERT INTO post_votes(post_id,user_id,value) VALUES($1,$2,$3) ON CONFLICT(post_id,user_id)
+      DO UPDATE SET value=EXCLUDED.value,credited_at=CASE WHEN post_votes.value<>EXCLUDED.value THEN now() ELSE post_votes.credited_at END`,[id,user.id,parsed.data.value]);
     return (await summaries([id],user.id))[0];
   });
 
@@ -204,10 +206,11 @@ export function postRoutes(app:FastifyInstance){
     const found=await pool.query(`SELECT pc.id,pc.parent_id AS "parentId",pc.body,pc.anonymous,pc.created_at AS "createdAt",
       CASE WHEN pc.anonymous THEN NULL ELSE pc.author_id END AS "authorId",
       CASE WHEN pc.anonymous THEN NULL ELSE u.visible_name END AS "authorName",
-      CASE WHEN pc.anonymous THEN NULL ELSE u.flair END AS "authorFlair",
+      CASE WHEN pc.anonymous THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS "authorFlair",
       coalesce(pc.author_id=$2,false) OR EXISTS(SELECT 1 FROM anonymous_comment_authors a WHERE a.comment_id=pc.id AND a.user_id=$2) AS "viewerIsAuthor",
       (SELECT coalesce(sum(v.value),0)::int FROM comment_votes v WHERE v.comment_id=pc.id) AS score,
       (SELECT value FROM comment_votes v WHERE v.comment_id=pc.id AND v.user_id=$2) AS "viewerVote"
+      ,EXISTS(SELECT 1 FROM accepted_answers a WHERE a.post_id=pc.post_id AND a.comment_id=pc.id) AS "acceptedAnswer"
       FROM post_comments pc LEFT JOIN users u ON u.id=pc.author_id LEFT JOIN anonymous_comment_authors aca ON aca.comment_id=pc.id
       WHERE pc.post_id=$1 AND pc.deleted_at IS NULL AND ($3::uuid IS NULL OR (pc.created_at,pc.id)>(SELECT created_at,id FROM post_comments WHERE id=$3::uuid AND post_id=$1))
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(pc.author_id,aca.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(pc.author_id,aca.user_id)))
@@ -238,11 +241,40 @@ export function postRoutes(app:FastifyInstance){
   app.put('/api/comments/:id/vote',async(request,reply)=>{
     const user=await viewer(app,request,reply);if(!user)return reply;
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
-    const found=await pool.query('SELECT post_id FROM post_comments WHERE id=$1 AND deleted_at IS NULL',[id]);if(!found.rowCount)return error(reply,404,'COMMENT_NOT_FOUND');
-    const post=await access(found.rows[0].post_id,user.id);if(!post||!canRead(post))return error(reply,403,'COMMUNITY_PRIVATE');if(!canInteract(post))return error(reply,403,'MEMBERSHIP_REQUIRED');
+    const found=await pool.query(`SELECT c.post_id,coalesce(c.author_id,a.user_id) AS owner_id,
+      EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(c.author_id,a.user_id))
+        OR (b.blocked_id=$2 AND b.blocker_id=coalesce(c.author_id,a.user_id))) AS blocked
+      FROM post_comments c LEFT JOIN anonymous_comment_authors a ON a.comment_id=c.id WHERE c.id=$1 AND c.deleted_at IS NULL`,[id,user.id]);if(!found.rowCount)return error(reply,404,'COMMENT_NOT_FOUND');
+    const post=await access(found.rows[0].post_id,user.id);if(!post||!canRead(post)||found.rows[0].blocked)return error(reply,403,'COMMUNITY_PRIVATE');if(!canInteract(post))return error(reply,403,'MEMBERSHIP_REQUIRED');
     const parsed=voteBody.safeParse(request.body);if(!parsed.success)return error(reply,400,'INVALID_VOTE');
+    if(parsed.data.value!==0&&found.rows[0].owner_id===user.id)return error(reply,403,'SELF_VOTE');
     if(parsed.data.value===0)await pool.query('DELETE FROM comment_votes WHERE comment_id=$1 AND user_id=$2',[id,user.id]);
-    else await pool.query('INSERT INTO comment_votes(comment_id,user_id,value) VALUES($1,$2,$3) ON CONFLICT(comment_id,user_id) DO UPDATE SET value=EXCLUDED.value',[id,user.id,parsed.data.value]);return {ok:true};
+    else await pool.query(`INSERT INTO comment_votes(comment_id,user_id,value) VALUES($1,$2,$3) ON CONFLICT(comment_id,user_id)
+      DO UPDATE SET value=EXCLUDED.value,credited_at=CASE WHEN comment_votes.value<>EXCLUDED.value THEN now() ELSE comment_votes.credited_at END`,[id,user.id,parsed.data.value]);return {ok:true};
+  });
+
+  app.put('/api/posts/:id/accepted-answer',async(request,reply)=>{
+    const user=await viewer(app,request,reply);if(!user)return reply;
+    const id=uuid.safeParse((request.params as {id:string}).id);
+    const input=z.object({commentId:uuid.nullable()}).strict().safeParse(request.body);
+    if(!id.success||!input.success)return error(reply,400,'INVALID_ANSWER');
+    const post=await access(id.data,user.id);
+    if(!post||!canRead(post))return error(reply,404,'POST_NOT_FOUND');
+    if(post.author_id!==user.id||post.anonymous||post.kind!=='question')return error(reply,403,'QUESTION_OWNER_REQUIRED');
+    if(input.data.commentId===null){
+      await pool.query('DELETE FROM accepted_answers WHERE post_id=$1 AND accepted_by=$2',[id.data,user.id]);
+      return {ok:true};
+    }
+    const answer=await pool.query(`INSERT INTO accepted_answers(post_id,comment_id,accepted_by)
+      SELECT p.id,c.id,p.author_id FROM posts p JOIN post_comments c ON c.post_id=p.id
+      WHERE p.id=$1 AND c.id=$2 AND p.author_id=$3 AND p.deleted_at IS NULL AND c.deleted_at IS NULL
+        AND NOT c.anonymous AND c.author_id<>p.author_id
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=p.author_id AND b.blocked_id=c.author_id)
+          OR (b.blocked_id=p.author_id AND b.blocker_id=c.author_id))
+      ON CONFLICT(post_id) DO UPDATE SET comment_id=excluded.comment_id,
+        accepted_at=CASE WHEN accepted_answers.comment_id<>excluded.comment_id THEN now() ELSE accepted_answers.accepted_at END
+      RETURNING post_id`,[id.data,input.data.commentId,user.id]);
+    return answer.rowCount?{ok:true}:error(reply,409,'ANSWER_UNAVAILABLE');
   });
 
   app.patch('/api/comments/:id',async(request,reply)=>{

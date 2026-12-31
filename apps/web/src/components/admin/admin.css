@@ -56,6 +56,10 @@
 .admin-login label,.admin-dialog label{display:grid;gap:6px;color:#d9d0d6;font-size:13px}
 .admin-login input,.admin-dialog input,.admin-dialog select{width:100%;box-sizing:border-box}
 .admin-dialog textarea{width:100%;box-sizing:border-box;min-height:130px;resize:vertical;padding:9px;background:#1c1b24;color:#f1e8ee;border:1px solid #685247;border-radius:6px}
+.admin-achievements{list-style:none;margin:0;padding:0}
+.admin-achievements li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:8px 0;border-bottom:1px solid #553e34}
+.admin-achievements li span{grid-column:1;color:#c9b8c3}
+.admin-achievements li button{grid-row:span 2;grid-column:2}
 .admin-login .admin-primary{padding:12px;border-radius:9px}
 .admin-login-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
 .admin-login-links button{background:transparent;border:0;padding:0}

@@ -2,7 +2,7 @@ import { backendBase, request, tokenKey } from './api';
 
 export type PollOption={id:string;label:string;votes:number};
 export type Post={id:string;kind:'text'|'question'|'poll';body:string;anonymous:boolean;authorId:string|null;authorName:string|null;authorFlair:string|null;communitySlug:string|null;communityName:string|null;createdAt:string;updatedAt:string;pinnedAt:string|null;viewerIsAuthor:boolean;viewerCommunityRole:string|null;score:number;commentCount:number;viewerVote:-1|0|1|null;saved:boolean;viewerPollOptionId:string|null;pollOptions:PollOption[];attachments:{id:string;filename:string;mimeType:string;byteSize:number}[]};
-export type PostComment={id:string;parentId:string|null;body:string;anonymous:boolean;authorId:string|null;authorName:string|null;authorFlair:string|null;createdAt:string;viewerIsAuthor:boolean;score:number;viewerVote:-1|0|1|null};
+export type PostComment={id:string;parentId:string|null;body:string;anonymous:boolean;authorId:string|null;authorName:string|null;authorFlair:string|null;createdAt:string;viewerIsAuthor:boolean;score:number;viewerVote:-1|0|1|null;acceptedAnswer?:boolean};
 export type Page<T>={items:T[];nextCursor:string|null};
 export const postApi={
   list:(params:{community?:string;sort?:'recent'|'trending';q?:string;saved?:boolean;cursor?:string},signal?:AbortSignal)=>request<Page<Post>>(`/posts?${new URLSearchParams(Object.entries(params).filter(([,value])=>value!==undefined&&value!=='' ).map(([key,value])=>[key,String(value)]))}`,{signal}),
@@ -15,6 +15,7 @@ export const postApi={
   report:(id:string,reason:string)=>request<{ok:boolean}>(`/posts/${id}/report`,{method:'POST',body:JSON.stringify({reason})}),
   pin:(id:string,pinned:boolean)=>request<{ok:boolean}>(`/posts/${id}/pin`,{method:'PUT',body:JSON.stringify({pinned})}),
   comments:(id:string,cursor?:string)=>request<Page<PostComment>>(`/posts/${id}/comments${cursor?`?cursor=${encodeURIComponent(cursor)}`:''}`),
+  acceptAnswer:(id:string,commentId:string|null)=>request<{ok:boolean}>(`/posts/${id}/accepted-answer`,{method:'PUT',body:JSON.stringify({commentId})}),
   comment:(id:string,body:string,parentId?:string|null,anonymous=false)=>request<{id:string}>(`/posts/${id}/comments`,{method:'POST',body:JSON.stringify({body,parentId,anonymous})}),
   editComment:(id:string,body:string)=>request<{ok:boolean}>(`/comments/${id}`,{method:'PATCH',body:JSON.stringify({body})}),
   deleteComment:(id:string)=>request<{ok:boolean}>(`/comments/${id}`,{method:'DELETE'}),

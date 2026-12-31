@@ -31,7 +31,7 @@ const passwordRule = z.string().refine(value => Array.from(value).length >= 8 &&
 const visibleRule = z.string().min(3).max(20).regex(/^\S(?:.*\S)?$/).refine(v => !["admin", "moderator", "anonymous", "player"].includes(v.toLowerCase()));
 const nameRule = z.string().trim().min(2).max(80);
 type Account = { id: string; username: string; name: string | null; visibleName: string | null; avatarUrl: string; flair: string | null };
-const selectAccount = 'SELECT id, (\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username, name, visible_name AS "visibleName", avatar_url AS "avatarUrl", flair FROM users WHERE id=$1';
+const selectAccount = 'SELECT id, (\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username, name, visible_name AS "visibleName", avatar_url AS "avatarUrl", guild_primary_flair(id,flair) AS flair FROM users WHERE id=$1';
 const cookie = { path: "/api/auth", httpOnly: true, sameSite: "strict" as const, secure: process.env.NODE_ENV === "production" };
 type Purpose = "verify_email" | "recover_password";
 const challengeHash = (userId: string, purpose: Purpose, code: string) => createHmac("sha256", challengeSecret || jwtSecret).update(`${userId}:${purpose}:${code}`).digest("hex");
@@ -139,7 +139,7 @@ export function authRoutes(app: FastifyInstance) {
     const parsed = z.object({ email: z.string(), password: z.string() }).safeParse(request.body);
     if (!parsed.success || !parseCollegeEmail(parsed.data.email)) return error(reply, 400, "INVALID_COLLEGE_EMAIL", "email");
     if (await limited(request, reply, "login", parsed.data.email, 10, 900)) return;
-    const result = await pool.query(`SELECT id,('student_'||left(replace(id::text,'-',''),8)) AS username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair,password_hash,email_verified_at,access_approved_at,banned_at,suspended_until FROM users WHERE email=$1`, [parsed.data.email]);
+    const result = await pool.query(`SELECT id,('student_'||left(replace(id::text,'-',''),8)) AS username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",guild_primary_flair(id,flair) AS flair,password_hash,email_verified_at,access_approved_at,banned_at,suspended_until FROM users WHERE email=$1`, [parsed.data.email]);
     const row = result.rows[0];
     if (!await verifyCredentials(parsed.data.password, row?.password_hash)) return error(reply, 401, "INVALID_CREDENTIALS");
     if (!row.email_verified_at && !row.access_approved_at) return error(reply, 403, "EMAIL_VERIFICATION_REQUIRED");
@@ -244,7 +244,7 @@ export function authRoutes(app: FastifyInstance) {
     const parsed = z.object({ name: nameRule, visibleName: visibleRule }).safeParse(request.body);
     if (!parsed.success) return error(reply, 400, "INVALID_FIELD", parsed.error.issues[0]?.path[0]?.toString() ?? "input");
     try {
-      const result = await pool.query(`UPDATE users SET name=$2,visible_name=$3 WHERE id=$1 RETURNING id,username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",flair`, [account.id, parsed.data.name, parsed.data.visibleName]);
+      const result = await pool.query(`UPDATE users SET name=$2,visible_name=$3 WHERE id=$1 RETURNING id,username,name,visible_name AS "visibleName",avatar_url AS "avatarUrl",guild_primary_flair(id,flair) AS flair`, [account.id, parsed.data.name, parsed.data.visibleName]);
       return result.rows[0];
     } catch (cause) {
       if (isVisibleNameConflict(cause)) return reply.code(409).send({ error: { code: 'VISIBLE_NAME_TAKEN', message: 'Visible name is already in use.', field: 'visibleName' } });

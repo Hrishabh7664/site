@@ -48,7 +48,7 @@ export function academicRoutes(app:FastifyInstance){
           OR (b.blocked_id=$1 AND b.blocker_id=r.user_id))
       ORDER BY r.user_id,r.semester DESC
     )
-    SELECT r.user_id AS id,r.visible_name AS "visibleName",r.flair,r.branch,r.academic_year AS "academicYear",
+    SELECT r.user_id AS id,r.visible_name AS "visibleName",guild_primary_flair(r.user_id,r.flair) AS flair,r.branch,r.academic_year AS "academicYear",
       r.semester,r.sgpa::float8 AS sgpa,e.user_id IS NOT NULL AS elite,
       row_number() OVER(ORDER BY r.sgpa DESC,r.semester DESC,r.user_id)::int AS position
     FROM records r LEFT JOIN academic_campus_elite e ON e.user_id=r.user_id

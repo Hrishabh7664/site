@@ -36,7 +36,7 @@ async function recipients(conversationId:string,senderId:string){
   return found.rows.map(row=>row.user_id as string);
 }
 async function messageDetail(id:string,viewerId:string){
-  const found=await pool.query(`SELECT m.id,m.conversation_id AS "conversationId",m.sender_id AS "senderId",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "senderName",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.flair END AS "senderFlair",m.kind,m.body,m.asset_id AS "assetId",m.game_id AS "gameId",m.room_code AS "roomCode",m.created_at AS "createdAt",
+  const found=await pool.query(`SELECT m.id,m.conversation_id AS "conversationId",m.sender_id AS "senderId",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "senderName",CASE WHEN u.privacy_profile='private' THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS "senderFlair",m.kind,m.body,m.asset_id AS "assetId",m.game_id AS "gameId",m.room_code AS "roomCode",m.created_at AS "createdAt",
     (SELECT coalesce(json_agg(json_build_object('userId',cm.user_id,'readAt',cm.last_read_at)),'[]'::json) FROM conversation_members cm
       WHERE cm.conversation_id=m.conversation_id AND cm.user_id<>m.sender_id AND cm.last_read_at>=m.created_at
       AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=cm.user_id) OR (b.blocked_id=$2 AND b.blocker_id=cm.user_id))) AS "readBy"
@@ -130,7 +130,7 @@ export function messagingRoutes(app:FastifyInstance){
   app.get('/api/conversations/:id',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');
     const found=await pool.query(`SELECT cm.user_id AS id,cm.role,cm.joined_at AS "joinedAt",cm.last_read_at AS "lastReadAt",
-      CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "visibleName",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.avatar_url END AS "avatarUrl",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.flair END AS flair
+      CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "visibleName",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.avatar_url END AS "avatarUrl",CASE WHEN u.privacy_profile='private' THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS flair
       FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1
         AND (cm.user_id=$2 OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=cm.user_id) OR (b.blocked_id=$2 AND b.blocker_id=cm.user_id)))
       ORDER BY cm.joined_at,cm.user_id`,[id,user.id]);
@@ -140,7 +140,7 @@ export function messagingRoutes(app:FastifyInstance){
   app.get('/api/conversations/:id/messages',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!await membership(id,user.id))return fail(reply,403,'CONVERSATION_FORBIDDEN');
     const parsed=z.object({cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(50).default(30)}).safeParse(request.query);if(!parsed.success)return fail(reply,400,'INVALID_CURSOR');const cursor=cursorDecode(parsed.data.cursor);if(cursor===false)return fail(reply,400,'INVALID_CURSOR');
-    const found=await pool.query(`SELECT m.id,m.conversation_id AS "conversationId",m.sender_id AS "senderId",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "senderName",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.flair END AS "senderFlair",m.kind,m.body,m.asset_id AS "assetId",m.game_id AS "gameId",m.room_code AS "roomCode",m.created_at AS "createdAt",
+    const found=await pool.query(`SELECT m.id,m.conversation_id AS "conversationId",m.sender_id AS "senderId",CASE WHEN u.privacy_profile='private' THEN NULL ELSE u.visible_name END AS "senderName",CASE WHEN u.privacy_profile='private' THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS "senderFlair",m.kind,m.body,m.asset_id AS "assetId",m.game_id AS "gameId",m.room_code AS "roomCode",m.created_at AS "createdAt",
       (SELECT coalesce(json_agg(json_build_object('userId',cm.user_id,'readAt',cm.last_read_at)),'[]'::json) FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id<>m.sender_id AND cm.last_read_at>=m.created_at
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=cm.user_id) OR (b.blocked_id=$2 AND b.blocker_id=cm.user_id))) AS "readBy"
       FROM messages m LEFT JOIN users u ON u.id=m.sender_id
