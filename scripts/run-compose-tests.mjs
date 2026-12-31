@@ -83,9 +83,16 @@ async function apiBatches() {
   // These tests need enough signups to exceed one production-sized IP quota when mixed with the main suite.
   const signupHeavy = new Set(['emptyRooms', 'permanentDeletion', 'profileDefault', 'socialGraph']
     .map(name => 'tests/' + name + '.integration.test.mjs'));
+  // Tournament tests reuse eight sign-in fixtures. A separate stack keeps earlier login quotas and friendships from affecting them.
+  const tournaments = new Set(['tournamentBrackets','tournamentRegistration']
+    .map(name => 'tests/' + name + '.integration.test.mjs'));
   const files = (await readdir(join(root, 'apps/server/tests')))
     .filter(name => name.endsWith('.integration.test.mjs')).sort().map(name => 'tests/' + name);
-  return [files.filter(file => !signupHeavy.has(file)), files.filter(file => signupHeavy.has(file))];
+  return [
+    files.filter(file => !signupHeavy.has(file) && !tournaments.has(file)),
+    files.filter(file => signupHeavy.has(file)),
+    files.filter(file => tournaments.has(file))
+  ];
 }
 
 async function verifyBatches(batches, callback) {

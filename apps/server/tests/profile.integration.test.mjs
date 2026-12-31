@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 
 const api = process.env.TEST_API_BASE ?? 'http://localhost:8080';
 const primary = { email: process.env.TEST_PROFILE_EMAIL, password: process.env.TEST_PROFILE_PASSWORD };
-const secondary = { email: process.env.TEST_SECOND_EMAIL, password: process.env.TEST_SECOND_PASSWORD };
+const secondary = {
+  email: process.env.TEST_PROFILE_VIEWER_EMAIL ?? process.env.TEST_SECOND_EMAIL,
+  password: process.env.TEST_PROFILE_VIEWER_PASSWORD ?? process.env.TEST_SECOND_PASSWORD
+};
 if (Object.values(primary).some(value => !value) || Object.values(secondary).some(value => !value)) {
   throw new Error('Two TEST_PROFILE/TEST_SECOND email and password pairs are required');
 }

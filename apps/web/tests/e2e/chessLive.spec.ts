@@ -85,6 +85,7 @@ test('verified desktop and mobile players play both controls, reconnect, promote
     await expect(square(phone,'a4')).toHaveAccessibleName(/white Pawn/);
     await expect(phone.getByLabel('White clock',{exact:true})).toHaveText(whiteClock);
     const play=async(p:Page,from:string,to:string)=>{
+      await expect(p.getByText(p===phone?'Black to move':'White to move',{exact:true})).toBeVisible();
       if(p===phone)await square(p,from).tap();else await square(p,from).click();
       await expect(square(p,to)).toHaveAccessibleName(/legal move/);
       if(p===phone)await square(p,to).tap();else await square(p,to).click();

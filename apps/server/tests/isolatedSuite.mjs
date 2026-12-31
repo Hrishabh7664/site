@@ -36,6 +36,9 @@ try {
     env[`TEST_${key}_EMAIL`] = await fixture('student');
     env[`TEST_${key}_PASSWORD`] = password;
   }
+  // Other test files make the primary and secondary accounts friends.
+  env.TEST_PROFILE_VIEWER_EMAIL = env.TEST_COLLEGE_REP_EMAIL;
+  env.TEST_PROFILE_VIEWER_PASSWORD = password;
   env.TEST_DISCOVERY_EMAIL_A = await fixture();
   env.TEST_DISCOVERY_EMAIL_B = await fixture();
   env.TEST_DISCOVERY_PASSWORD = password;
