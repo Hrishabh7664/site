@@ -7,8 +7,10 @@ import {gameList,closeWaitingRoom} from './services/roomService.js';
 import {autoJoinDefaults,invalidateAcademicMemberships} from './services/communityService.js';
 import {lockGamingRankings,updateGamingRankings} from './gamingRankings.js';
 import {insertTournament,tournamentDefinition,validTournamentSchedule} from './tournaments.js';
+import {removeConversationAccess} from './messaging.js';
 import {academicAdminRoutes} from './academic.js';
 import {reputationAdminRoutes} from './reputation.js';
+import {insertTechItem,techItemInput} from './techHub.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
 const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
@@ -17,6 +19,18 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
   app.addHook('preHandler',async(request,reply)=>{const account=await guildMaster(app,request,reply);if(account)(request as FastifyRequest & {adminId:string}).adminId=account.id;});
   academicAdminRoutes(app);
   reputationAdminRoutes(app);
+  app.post('/tech-club/publications',async(request,reply)=>{
+    const parsed=z.object({item:techItemInput,reason}).strict().safeParse(request.body);
+    if(!parsed.success||!['announcement','event'].includes(parsed.data.item.format))return fail(reply,400,'INVALID_TECH_ITEM');
+    const id=await transaction(async client=>{
+      const club=await client.query("SELECT id FROM communities WHERE slug='tech-hub' AND archived_at IS NULL");
+      if(!club.rowCount)return null;
+      const postId=await insertTechItem(client,club.rows[0].id,actor(request),parsed.data.item);
+      await audit(client,actor(request),'tech_club_publish','post',postId,parsed.data.reason);
+      return postId;
+    });
+    return id?reply.code(201).send({id}):fail(reply,404,'TECH_CLUB_NOT_FOUND');
+  });
   app.get('/games',async()=>{const found=await pool.query('SELECT game_id,enabled,competitive_enabled,updated_at AS "updatedAt" FROM game_controls');return {items:gameList.map(game=>({...game,...found.rows.find(row=>row.game_id===game.id)}))};});
   app.patch('/games/:id',async(request,reply)=>{
     const id=String((request.params as {id:string}).id),body=z.object({enabled:z.boolean().optional(),competitiveEnabled:z.boolean().optional(),reason}).strict().safeParse(request.body);
@@ -58,7 +72,7 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
   app.patch('/communities/:id',async(request,reply)=>{
     const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({name:z.string().trim().min(3).max(120).optional(),description:z.string().max(1000).optional(),rules:z.string().max(5000).optional(),visibility:z.enum(['public','private']).optional(),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
     const changed=await transaction(async client=>{const found=await client.query('SELECT type,slug FROM communities WHERE id=$1 FOR UPDATE',[id.data]);if(!found.rowCount)return false;
-      if(found.rows[0].slug==='tech-hub'&&body.data.visibility==='public')return false;
+      if(found.rows[0].slug==='tech-hub'&&body.data.visibility==='private')return false;
       if(body.data.visibility&&['branch','year','division'].includes(found.rows[0].type)&&body.data.visibility!=='private')return false;
       await client.query('UPDATE communities SET name=coalesce($2,name),description=coalesce($3,description),rules=coalesce($4,rules),visibility=coalesce($5,visibility) WHERE id=$1',[id.data,body.data.name??null,body.data.description??null,body.data.rules??null,body.data.visibility??null]);
       await audit(client,actor(request),'community_edit','community',id.data,body.data.reason);return true;});return changed?{ok:true}:fail(reply,404,'COMMUNITY_NOT_FOUND_OR_PROTECTED');
@@ -69,7 +83,7 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
     if (!id.success || !body.success) return fail(reply,400,'INVALID_INPUT');
     const {userId,decision} = body.data;
     const result = await transaction(async client => {
-      const club = await client.query("SELECT id FROM communities WHERE id=$1 AND slug='tech-hub' AND archived_at IS NULL FOR UPDATE",[id.data]);
+      const club = await client.query("SELECT c.id,cc.conversation_id FROM communities c JOIN community_chats cc ON cc.community_id=c.id WHERE c.id=$1 AND c.slug='tech-hub' AND c.archived_at IS NULL FOR UPDATE OF c",[id.data]);
       if (!club.rowCount) return 'missing';
       const user = await client.query('SELECT id FROM users WHERE id=$1 FOR KEY SHARE',[userId]);
       if (!user.rowCount) return 'missing';
@@ -77,17 +91,19 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
         ? await client.query('INSERT INTO community_memberships(community_id,user_id) VALUES($1,$2) ON CONFLICT(community_id,user_id) DO NOTHING',[id.data,userId])
         : await client.query('DELETE FROM community_memberships WHERE community_id=$1 AND user_id=$2',[id.data,userId]);
       if (changed.rowCount) await audit(client,actor(request),`tech_membership_${decision}`,'community',id.data,body.data.reason,{userId});
-      return 'ok';
+      return {conversationId:club.rows[0].conversation_id as string,changed:Boolean(changed.rowCount)};
     });
-    return result==='ok'?{ok:true}:fail(reply,404,'TECH_CLUB_OR_ACCOUNT_NOT_FOUND');
+    if(result==='missing')return fail(reply,404,'TECH_CLUB_OR_ACCOUNT_NOT_FOUND');
+    if(decision==='revoke'&&result.changed)await removeConversationAccess(result.conversationId,userId);
+    return {ok:true};
   });
   app.post('/communities/:id/archive',async(request,reply)=>{
     const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({archived:z.boolean(),reason,confirm:z.literal('ARCHIVE')}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
-    const changed=await transaction(async client=>{const found=await client.query('SELECT slug FROM communities WHERE id=$1 FOR UPDATE',[id.data]);if(!found.rowCount||found.rows[0].slug==='campus')return false;
+    const changed=await transaction(async client=>{const found=await client.query('SELECT slug FROM communities WHERE id=$1 FOR UPDATE',[id.data]);if(!found.rowCount||['campus','tech-hub'].includes(found.rows[0].slug))return false;
       await client.query('UPDATE communities SET archived_at=CASE WHEN $2 THEN now() ELSE NULL END WHERE id=$1',[id.data,body.data.archived]);await audit(client,actor(request),body.data.archived?'community_archive':'community_restore','community',id.data,body.data.reason);return true;});return changed?{ok:true}:fail(reply,404,'COMMUNITY_NOT_FOUND_OR_PROTECTED');
   });
   app.post('/communities/:id/moderator',async(request,reply)=>{
-    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({userId:uuid,role:z.enum(['member','moderator','admin']),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
+    const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({userId:uuid,role:z.literal('member'),reason}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
     const changed=await transaction(async client=>{const found=await client.query('SELECT id FROM community_memberships WHERE community_id=$1 AND user_id=$2 FOR UPDATE',[id.data,body.data.userId]);if(!found.rowCount)return false;
       await client.query('UPDATE community_memberships SET role=$3 WHERE community_id=$1 AND user_id=$2',[id.data,body.data.userId,body.data.role]);await audit(client,actor(request),'community_role','community',id.data,body.data.reason,{userId:body.data.userId,role:body.data.role});return true;});return changed?{ok:true}:fail(reply,404,'MEMBERSHIP_NOT_FOUND');
   });

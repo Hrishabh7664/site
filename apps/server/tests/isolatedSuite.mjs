@@ -33,15 +33,15 @@ async function fixture(role = 'student', clubMember = false) {
 
 try {
   for (const key of ['PROFILE','SECOND','COLLEGE_REP']) {
-    env[`TEST_${key}_EMAIL`] = await fixture(key === 'COLLEGE_REP' ? 'college_rep' : 'student');
+    env[`TEST_${key}_EMAIL`] = await fixture('student');
     env[`TEST_${key}_PASSWORD`] = password;
   }
   env.TEST_DISCOVERY_EMAIL_A = await fixture();
   env.TEST_DISCOVERY_EMAIL_B = await fixture();
   env.TEST_DISCOVERY_PASSWORD = password;
   env.TEST_TECH_EMAIL_A = await fixture('student',true);
-  env.TEST_TECH_EMAIL_B = await fixture('student',true);
-  env.TEST_TECH_ADMIN_EMAIL = await fixture('tech_club_admin',true);
+  env.TEST_TECH_EMAIL_B = await fixture('student',false);
+  env.TEST_TECH_ADMIN_EMAIL = await fixture('student',true);
   env.TEST_TECH_PASSWORD = password;
   for (const flag of ['ACADEMIC_ACCESS','ACADEMIC_COMMUNITIES','PROFILE_SGPA','GAME_RESULTS','GAME_ALLOCATION','PRESENCE_SOCKETS']) {
     env[`TEST_${flag}`] = '1';

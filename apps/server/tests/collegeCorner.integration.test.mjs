@@ -32,11 +32,8 @@ test('College Corner concerns, anonymity, support and representative permissions
   assert.equal((await call('/posts','GET',undefined,b.token)).data.items.some(item=>item.id===id),false);
   if(representative.email&&representative.password){
     const rep=await login(representative);
-    const updated=await call(`/college-corner/${id}/status`,'PATCH',{status:'under_review'},rep.token);assert.equal(updated.status,200);assert.equal(updated.data.status,'under_review');
-    const answered=await call(`/college-corner/${id}/responses`,'POST',{body:'The library will review evening hours.'},rep.token);assert.equal(answered.status,201);assert.equal(answered.data.status,'response_received');
-    assert.equal(answered.data.officialResponses[0].designation,'official');
-    assert.equal((await call(`/college-corner/${id}`,'GET',undefined,b.token)).data.officialResponses[0].body,'The library will review evening hours.');
-    assert.equal((await call(`/college-corner/${id}/status`,'PATCH',{status:'resolved'},rep.token)).data.status,'resolved');
+    const updated=await call(`/college-corner/${id}/status`,'PATCH',{status:'under_review'},rep.token);assert.equal(updated.status,403);
+    const answered=await call(`/college-corner/${id}/responses`,'POST',{body:'The library will review evening hours.'},rep.token);assert.equal(answered.status,403);
   }
   assert.equal((await call(`/college-corner/${id}`,'DELETE',undefined,b.token)).status,403);
   assert.equal((await call(`/college-corner/${id}`,'DELETE',undefined,a.token)).status,200);

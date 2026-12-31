@@ -35,9 +35,9 @@ async function access(postId:string,userId:string):Promise<PostAccess|null>{
     WHERE p.id=$1`,[postId,userId]);return found.rows[0]??null;
 }
 function canRead(post:PostAccess){return !post.deleted_at&&!post.is_blocked&&(!post.community_id||post.visibility==='public'||Boolean(post.viewer_role));}
-function canInteract(post:PostAccess){return !post.community_id||Boolean(post.viewer_role);}
+function canInteract(post:PostAccess){return !post.community_id||Boolean(post.viewer_role)||post.community_slug==='tech-hub';}
 async function isOwner(post:PostAccess,userId:string){if(post.author_id===userId)return true;if(!post.anonymous)return false;const found=await pool.query('SELECT 1 FROM anonymous_post_authors WHERE post_id=$1 AND user_id=$2',[post.id,userId]);return Boolean(found.rowCount);}
-function isModerator(post:PostAccess,user:Viewer){return ['admin','super_admin'].includes(user.role)||['moderator','admin'].includes(post.viewer_role??'')||(post.community_slug==='tech-hub'&&user.role==='tech_club_admin');}
+function isModerator(user:Viewer){return user.role==='super_admin';}
 function decodeCursor(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{return uuid.parse(Buffer.from(raw,'base64url').toString());}catch{return false;}}
 function encodeCursor(id:string){return Buffer.from(id).toString('base64url');}
 async function postLink(id:string){const found=await pool.query(`SELECT CASE WHEN EXISTS(SELECT 1 FROM confessions WHERE post_id=$1) THEN '/confessions'
@@ -135,6 +135,7 @@ export function postRoutes(app:FastifyInstance){
     const user=await viewer(app,request,reply);if(!user)return reply;
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
     const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');
+    if(post.community_slug==='tech-hub'&&!post.viewer_role)return error(reply,403,'MEMBERSHIP_REQUIRED');
     if(!await isOwner(post,user.id))return error(reply,403,'OWNER_REQUIRED');
     const parsed=editBody.safeParse(request.body);if(!parsed.success)return error(reply,400,'INVALID_POST');
     await pool.query('UPDATE posts SET body=$2,updated_at=now() WHERE id=$1',[id,parsed.data.body]);return (await summaries([id],user.id))[0];
@@ -144,7 +145,7 @@ export function postRoutes(app:FastifyInstance){
     const user=await viewer(app,request,reply);if(!user)return reply;
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
     const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');
-    if(!await isOwner(post,user.id)&&!isModerator(post,user))return error(reply,403,'OWNER_REQUIRED');
+    if(!await isOwner(post,user.id)&&!isModerator(user))return error(reply,403,'OWNER_REQUIRED');
     const client=await pool.connect();let files:string[]=[];try{await client.query('BEGIN');
       const assets=await client.query('SELECT a.storage_key FROM post_attachments pa JOIN media_assets a ON a.id=pa.asset_id WHERE pa.post_id=$1',[id]);files=assets.rows.map(row=>row.storage_key as string);
       await client.query('UPDATE posts SET deleted_at=now() WHERE id=$1',[id]);
@@ -293,14 +294,14 @@ export function postRoutes(app:FastifyInstance){
     const found=await pool.query('SELECT post_id,author_id,anonymous FROM post_comments WHERE id=$1 AND deleted_at IS NULL',[id]);if(!found.rowCount)return error(reply,404,'COMMENT_NOT_FOUND');
     const comment=found.rows[0],post=await access(comment.post_id,user.id);if(!post)return error(reply,404,'POST_NOT_FOUND');
     const owned=comment.author_id===user.id||(comment.anonymous&&Boolean((await pool.query('SELECT 1 FROM anonymous_comment_authors WHERE comment_id=$1 AND user_id=$2',[id,user.id])).rowCount));
-    if(!owned&&!isModerator(post,user))return error(reply,403,'OWNER_REQUIRED');
+    if(!owned&&!isModerator(user))return error(reply,403,'OWNER_REQUIRED');
     await pool.query('UPDATE post_comments SET deleted_at=now() WHERE id=$1',[id]);return {ok:true};
   });
 
   app.put('/api/posts/:id/pin',async(request,reply)=>{
     const user=await viewer(app,request,reply);if(!user)return reply;
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
-    const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');if(!isModerator(post,user))return error(reply,403,'ROLE_REQUIRED');
+    const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');if(!isModerator(user))return error(reply,403,'ROLE_REQUIRED');
     const parsed=z.object({pinned:z.boolean()}).strict().safeParse(request.body);if(!parsed.success)return error(reply,400,'INVALID_INPUT');
     await pool.query('UPDATE posts SET pinned_at=CASE WHEN $2 THEN now() ELSE NULL END WHERE id=$1',[id,parsed.data.pinned]);return {ok:true};
   });
@@ -308,7 +309,7 @@ export function postRoutes(app:FastifyInstance){
   app.post('/api/posts/:id/moderation/identity',async(request,reply)=>{
     const user=await viewer(app,request,reply);if(!user)return reply;
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
-    const post=await access(id,user.id);if(!post)return error(reply,404,'POST_NOT_FOUND');if(!isModerator(post,user))return error(reply,403,'ROLE_REQUIRED');if(!post.anonymous)return error(reply,400,'NOT_ANONYMOUS');
+    const post=await access(id,user.id);if(!post)return error(reply,404,'POST_NOT_FOUND');if(!isModerator(user))return error(reply,403,'ROLE_REQUIRED');if(!post.anonymous)return error(reply,400,'NOT_ANONYMOUS');
     const parsed=z.object({reason:z.string().trim().min(10).max(500)}).strict().safeParse(request.body);if(!parsed.success)return error(reply,400,'INVALID_REASON');
     const client=await pool.connect();try{await client.query('BEGIN');await client.query('INSERT INTO anonymous_identity_audit(actor_id,post_id,reason) VALUES($1,$2,$3)',[user.id,id,parsed.data.reason]);const found=await client.query('SELECT user_id FROM anonymous_post_authors WHERE post_id=$1',[id]);await client.query('COMMIT');return {userId:found.rows[0]?.user_id??null};}catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });

@@ -8,7 +8,7 @@ const types = ['college_wide','branch','year','division','interest','technical',
 const createSchema = z.object({ name: z.string().trim().min(3).max(80), description: z.string().trim().max(1000).default(''), type: z.enum(types), visibility: z.enum(['public','private']).default('public') }).strict();
 const editSchema = z.object({ description: z.string().trim().max(1000).optional(), visibility: z.enum(['public','private']).optional() }).strict();
 const slug = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60) || 'community';
-const privileged = new Set(['college_rep','admin','super_admin']);
+const privileged = new Set(['super_admin']);
 function fail(reply: FastifyReply, status: number, code: string) { return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}}); }
 async function viewer(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply) {
   const account = await session(app, request);
@@ -20,7 +20,7 @@ async function viewer(app: FastifyInstance, request: FastifyRequest, reply: Fast
 async function communityWithMembership(communitySlug:string,userId:string) {
   const found = await pool.query(`SELECT c.id,c.slug,c.name,c.description,c.type,c.visibility,c.created_at AS "createdAt",
     (SELECT count(*)::int FROM community_memberships WHERE community_id=c.id) AS "memberCount",
-    m.role AS "viewerRole",m.auto_joined AS "autoJoined"
+    m.role AS "viewerRole",m.auto_joined AS "autoJoined",c.created_by AS "creatorId"
     FROM communities c LEFT JOIN community_memberships m ON m.community_id=c.id AND m.user_id=$2 WHERE c.slug=$1 AND c.archived_at IS NULL`,[communitySlug,userId]);
   return found.rows[0];
 }
@@ -77,8 +77,8 @@ export function communityRoutes(app:FastifyInstance) {
         await client.query('BEGIN');
         const candidate=suffix===1?base:`${base.slice(0,55)}-${suffix}`;
         const created=await client.query('INSERT INTO communities(slug,name,description,type,visibility,created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,slug,name,description,type,visibility,created_at AS "createdAt"',[candidate,name,description,type,visibility,user.id]);
-        await client.query("INSERT INTO community_memberships(community_id,user_id,role) VALUES($1,$2,'admin')",[created.rows[0].id,user.id]);
-        await client.query('COMMIT');return reply.code(201).send({...created.rows[0],memberCount:1,viewerRole:'admin',autoJoined:false});
+        await client.query("INSERT INTO community_memberships(community_id,user_id) VALUES($1,$2)",[created.rows[0].id,user.id]);
+        await client.query('COMMIT');return reply.code(201).send({...created.rows[0],memberCount:1,viewerRole:'member',autoJoined:false});
       } catch(error:any) { await client.query('ROLLBACK'); if(error?.code!=='23505')throw error; }
       finally {client.release();}
     }
@@ -89,6 +89,7 @@ export function communityRoutes(app:FastifyInstance) {
     const user=await viewer(app,request,reply);if(!user)return reply;
     const community=await communityWithMembership((request.params as {slug:string}).slug,user.id);
     if(!community)return fail(reply,404,'COMMUNITY_NOT_FOUND');
+    if(community.slug==='tech-hub')return fail(reply,403,'GUILD_MASTER_MEMBERSHIP_REQUIRED');
     if(community.viewerRole)return fail(reply,409,'ALREADY_MEMBER');
     if(['branch','year','division'].includes(community.type))return fail(reply,403,'ACADEMIC_MEMBERSHIP_MANAGED');
     if(community.visibility==='private')return fail(reply,403,'COMMUNITY_PRIVATE');
@@ -131,9 +132,9 @@ export function communityRoutes(app:FastifyInstance) {
     const user=await viewer(app,request,reply);if(!user)return reply;
     const community=await communityWithMembership((request.params as {slug:string}).slug,user.id);
     if(!community)return fail(reply,404,'COMMUNITY_NOT_FOUND');
-    if(!['moderator','admin'].includes(community.viewerRole)&&!privileged.has(user.role)&&!(community.slug==='tech-hub'&&user.role==='tech_club_admin'))return fail(reply,403,'ROLE_REQUIRED');
+    if(!privileged.has(user.role)&&community.creatorId!==user.id)return fail(reply,403,'ROLE_REQUIRED');
     const parsed=editSchema.safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_INPUT');
-    if(community.slug==='tech-hub'&&parsed.data.visibility==='public')return fail(reply,403,'TECH_CLUB_PRIVATE');
+    if(community.slug==='tech-hub'&&parsed.data.visibility==='private')return fail(reply,403,'TECH_CLUB_COLLEGE_VISIBLE');
     if(['branch','year','division'].includes(community.type)&&parsed.data.visibility==='public')return fail(reply,403,'ACADEMIC_COMMUNITY_PRIVATE');
     const result=await pool.query('UPDATE communities SET description=COALESCE($2,description),visibility=COALESCE($3,visibility) WHERE id=$1 RETURNING id,slug,name,description,type,visibility',[community.id,parsed.data.description??null,parsed.data.visibility??null]);
     return result.rows[0];
@@ -143,8 +144,8 @@ export function communityRoutes(app:FastifyInstance) {
     const user=await viewer(app,request,reply);if(!user)return reply;
     const community=await communityWithMembership((request.params as {slug:string;userId:string}).slug,user.id);
     if(!community)return fail(reply,404,'COMMUNITY_NOT_FOUND');
-    if(community.viewerRole!=='admin'&&!privileged.has(user.role)&&!(community.slug==='tech-hub'&&user.role==='tech_club_admin'))return fail(reply,403,'ROLE_REQUIRED');
-    const parsed=z.object({role:z.enum(['member','moderator'])}).strict().safeParse(request.body);
+    if(!privileged.has(user.role))return fail(reply,403,'ROLE_REQUIRED');
+    const parsed=z.object({role:z.literal('member')}).strict().safeParse(request.body);
     if(!parsed.success)return fail(reply,400,'INVALID_ROLE');
     const target=(request.params as {userId:string}).userId;
     if(!z.string().uuid().safeParse(target).success)return fail(reply,400,'INVALID_USER');
@@ -164,7 +165,7 @@ export function communityRoutes(app:FastifyInstance) {
     const community=await communityWithMembership((request.params as {slug:string}).slug,user.id);
     if(!community)return fail(reply,404,'COMMUNITY_NOT_FOUND');
     if(community.slug==='tech-hub')return fail(reply,403,'GUILD_MASTER_MEMBERSHIP_REQUIRED');
-    if(community.viewerRole!=='admin'&&!privileged.has(user.role)&&!(community.slug==='tech-hub'&&user.role==='tech_club_admin'))return fail(reply,403,'ROLE_REQUIRED');
+    if(!privileged.has(user.role)&&community.creatorId!==user.id)return fail(reply,403,'ROLE_REQUIRED');
     if(['branch','year','division'].includes(community.type))return fail(reply,403,'ACADEMIC_MEMBERSHIP_MANAGED');
     const parsed=z.object({userId:z.string().uuid()}).safeParse(request.body);if(!parsed.success)return fail(reply,400,'INVALID_USER');
     const exists=await pool.query('SELECT 1 FROM users WHERE id=$1',[parsed.data.userId]);if(!exists.rowCount)return fail(reply,404,'USER_NOT_FOUND');

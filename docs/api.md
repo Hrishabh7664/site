@@ -14,7 +14,7 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | Confessions | `GET/POST /confessions`, `GET /confessions/top`, `GET /confessions/:id`; post vote, comment, report, edit, delete and audited moderation routes also apply |
 | College Corner | `GET/POST /college-corner`, `GET/DELETE /college-corner/:id`, `PATCH /college-corner/:id/status`, `POST /college-corner/:id/responses`; post vote, comment and report routes also apply |
 | Discovery | `GET/PUT /discovery/me`, `GET /discovery/recommendations`, `GET /discovery/groups` |
-| Tech Hub | `GET/POST /tech-hub`, `GET/PATCH/DELETE /tech-hub/:id`; post comments, votes and reports and Tech Hub community membership routes also apply |
+| Tech Club | `GET/POST /tech-hub`, `GET/PATCH/DELETE /tech-hub/:id`, `GET /tech-hub/member-chat`, `POST /admin/tech-club/publications`, `POST /admin/communities/:id/tech-membership`. See [Tech Club permissions](tech-club-permissions.md). |
 | Notifications | `GET /notifications`, `/notifications/unread-count`, `/notifications/preferences`; `POST /notifications/:id/read`, `/notifications/read-all`; `PUT /notifications/preferences` |
 
 Validation failures and authorization failures return an `error` object with `code` and `message`. Integration tests in `apps/server/tests` exercise request bodies, authorization, and response shapes. The Socket.IO arcade handshake uses the same access token as the website.

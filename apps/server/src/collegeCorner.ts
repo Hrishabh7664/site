@@ -7,8 +7,8 @@ import { notify } from './notifications.js';
 const uuid=z.string().uuid();
 const kind=z.enum(['notice','lost_found','question','campus_problem','suggestion','event','general_discussion','complaint']);
 const status=z.enum(['open','under_review','response_received','resolved']);
-const officialRoles=new Set(['college_rep','admin','super_admin']);
-const moderationRoles=new Set(['moderator','college_rep','admin','super_admin']);
+const officialRoles=new Set(['super_admin']);
+const moderationRoles=new Set(['super_admin']);
 async function owner(id:string){const found=await pool.query('SELECT coalesce(p.author_id,a.user_id) AS id FROM posts p LEFT JOIN anonymous_post_authors a ON a.post_id=p.id WHERE p.id=$1',[id]);return found.rows[0]?.id as string|undefined;}
 function fail(reply:FastifyReply,http:number,code:string){return reply.code(http).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function actor(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const account=await session(app,request);if(!account){fail(reply,401,'UNAUTHORIZED');return null;}const role=await pool.query('SELECT role FROM users WHERE id=$1',[account.id]);return {id:account.id,role:String(role.rows[0]?.role??'student')};}

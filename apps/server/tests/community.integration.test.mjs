@@ -21,7 +21,7 @@ test('community seeds, membership, permissions, and signup auto-join', { timeout
   assert.equal((await call('/communities/campus/leave', 'POST', {}, ownerToken)).status, 400);
   const name = `Community ${Date.now()}`;
   const created = await call('/communities', 'POST', { name, description: 'Integration test', type: 'interest', visibility: 'public' }, ownerToken);
-  assert.equal(created.status, 201); assert.equal(created.data.viewerRole, 'admin'); assert.equal(created.data.memberCount, 1);
+  assert.equal(created.status, 201); assert.equal(created.data.viewerRole, 'member'); assert.equal(created.data.memberCount, 1);
   const duplicate = await call('/communities', 'POST', { name, type: 'interest' }, ownerToken);
   assert.equal(duplicate.status, 201); assert.equal(duplicate.data.slug, `${created.data.slug}-2`);
   const joined = await call(`/communities/${created.data.slug}/join`, 'POST', {}, memberToken);

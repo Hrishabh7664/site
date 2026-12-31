@@ -15,14 +15,19 @@ const messageInput=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('game_invite'),roomCode:z.string().trim().min(4).max(12),gameId:z.string().trim().min(1).max(80),body:z.string().trim().max(4000).optional()}).strict()
 ]);
 export type MessageInput=z.infer<typeof messageInput>;
-type Membership={id:string;kind:'direct'|'group';name:string|null;role:'member'|'admin';otherId:string|null};
+type Membership={id:string;kind:'direct'|'group';name:string|null;membershipManaged:boolean;role:'member'|'admin';otherId:string|null};
 let socketServer:Server|undefined;
 export function setMessagingIO(io:Server){socketServer=io;}
+export async function removeConversationAccess(conversationId:string,userId:string){
+  await redis.del(`typing:${conversationId}:${userId}`);
+  socketServer?.in(`user:${userId}`).socketsLeave(`conversation:${conversationId}`);
+  socketServer?.to(`user:${userId}`).emit('conversation:removed',{conversationId});
+}
 function fail(reply:FastifyReply,status:number,code:string){return reply.code(status).send({error:{code,message:code.replaceAll('_',' ')}});}
 async function actor(app:FastifyInstance,request:FastifyRequest,reply:FastifyReply){const user=await session(app,request);if(!user){fail(reply,401,'UNAUTHORIZED');return null;}return user;}
 export async function membership(conversationId:string,userId:string):Promise<Membership|null>{
   if(!uuid.safeParse(conversationId).success)return null;
-  const found=await pool.query(`SELECT c.id,c.kind,c.name,cm.role,
+  const found=await pool.query(`SELECT c.id,c.kind,c.name,cm.role,EXISTS(SELECT 1 FROM community_chats cc WHERE cc.conversation_id=c.id) AS "membershipManaged",
     CASE WHEN dc.user_low=$2 THEN dc.user_high WHEN dc.user_high=$2 THEN dc.user_low ELSE NULL END AS "otherId"
     FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2
     LEFT JOIN direct_conversations dc ON dc.conversation_id=c.id WHERE c.id=$1`,[conversationId,userId]);
@@ -127,6 +132,14 @@ export function messagingRoutes(app:FastifyInstance){
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
 
+  app.get('/api/tech-hub/member-chat',async(request,reply)=>{
+    const user=await actor(app,request,reply);if(!user)return reply;
+    const chat=await pool.query(`SELECT cc.conversation_id AS id FROM community_chats cc
+      JOIN communities c ON c.id=cc.community_id JOIN conversation_members cm ON cm.conversation_id=cc.conversation_id
+      WHERE c.slug='tech-hub' AND cm.user_id=$1`,[user.id]);
+    return chat.rows[0]??fail(reply,403,'MEMBERSHIP_REQUIRED');
+  });
+
   app.get('/api/conversations/:id',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');
     const found=await pool.query(`SELECT cm.user_id AS id,cm.role,cm.joined_at AS "joinedAt",cm.last_read_at AS "lastReadAt",
@@ -185,7 +198,7 @@ export function messagingRoutes(app:FastifyInstance){
   });
 
   app.delete('/api/conversations/:id/members/:userId',async(request,reply)=>{
-    const user=await actor(app,request,reply);if(!user)return reply;const {id,userId}=request.params as {id:string;userId:string};const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');if(member.kind!=='group')return fail(reply,400,'NOT_GROUP');if(!uuid.safeParse(userId).success)return fail(reply,400,'INVALID_USER');if(userId!==user.id&&member.role!=='admin')return fail(reply,403,'ADMIN_REQUIRED');
+    const user=await actor(app,request,reply);if(!user)return reply;const {id,userId}=request.params as {id:string;userId:string};const member=await membership(id,user.id);if(!member)return fail(reply,403,'CONVERSATION_FORBIDDEN');if(member.kind!=='group')return fail(reply,400,'NOT_GROUP');if(member.membershipManaged)return fail(reply,403,'GUILD_MASTER_MEMBERSHIP_REQUIRED');if(!uuid.safeParse(userId).success)return fail(reply,400,'INVALID_USER');if(userId!==user.id&&member.role!=='admin')return fail(reply,403,'ADMIN_REQUIRED');
     const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT id FROM conversations WHERE id=$1 FOR UPDATE',[id]);const target=await client.query('SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 FOR UPDATE',[id,userId]);if(!target.rowCount){await client.query('ROLLBACK');return fail(reply,404,'MEMBER_NOT_FOUND');}
       const acting=await client.query('SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[id,user.id]);if(!acting.rowCount||userId!==user.id&&acting.rows[0].role!=='admin'){await client.query('ROLLBACK');return fail(reply,403,'ADMIN_REQUIRED');}
       if(target.rows[0].role==='admin'){const count=await client.query("SELECT count(*)::int AS count FROM conversation_members WHERE conversation_id=$1 AND role='admin'",[id]);if(count.rows[0].count<=1){await client.query('ROLLBACK');return fail(reply,409,'LAST_ADMIN');}}
