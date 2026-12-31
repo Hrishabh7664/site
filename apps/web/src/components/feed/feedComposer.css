@@ -1,0 +1,17 @@
+.post-composer-shell { background: var(--chrome); border: 1px solid var(--line); border-radius: var(--radius); margin: 16px 0; }
+.post-composer-bar { display: flex; align-items: center; gap: 12px; padding: 12px; }
+.post-composer-prompt { flex: 1; text-align: left; min-width: 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); color: var(--muted); }
+.post-composer-fields { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .22s ease; }
+.post-composer-fields[inert] { grid-template-rows: 0fr; }
+.post-composer-fields > div { overflow: hidden; }
+.post-composer-shell .social-composer { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; background: transparent; }
+.post-upload { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.post-upload-button { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); cursor: pointer; }
+.post-upload-button input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.post-upload-button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.post-upload-list { list-style: none; display: grid; gap: 6px; padding: 0; }
+.post-upload-list li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px; border: 1px solid var(--line); border-radius: 8px; }
+.post-upload-list img { width: 36px; height: 36px; border-radius: 5px; object-fit: cover; }
+.post-upload-list span { flex: 1; overflow-wrap: anywhere; }
+.post-upload-list button { background: transparent; color: var(--ink); border: 0; padding: 6px; }
+@media(prefers-reduced-motion: reduce) { .post-composer-fields { transition: none; } }

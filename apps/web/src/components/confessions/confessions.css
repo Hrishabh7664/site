@@ -1,0 +1,7 @@
+.confessions-page { color-scheme: dark; }
+.confessions-page .social-filters { background: var(--chrome); border: 1px solid var(--line); color: var(--ink); }
+.confessions-page .social-filters .feed-tabs { border-color: var(--line); }
+.confessions-page .post-actions button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.confessions-page .post-actions button:disabled,
+.confessions-page .discussion-thread button:disabled { opacity: .55; cursor: default; }
+.confessions-page dialog { background: var(--chrome); color: var(--ink); border: 1px solid var(--line); }

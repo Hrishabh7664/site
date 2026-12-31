@@ -20,3 +20,12 @@
   .guild-rankings-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .guild-rankings-filters label:first-child { grid-column:1/-1; }
 }
+.ranking-content { min-width: 0; display: grid; gap: 12px; }
+.ranking-tabs { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: thin; padding: 4px; border-radius: 10px; background: var(--page,#151023); border: 1px solid var(--line,#58446d); scroll-behavior: smooth; }
+.ranking-tabs button { flex: 0 0 auto; white-space: nowrap; border: 1px solid transparent; padding: 7px 12px; border-radius: 7px; background: transparent; color: inherit; transition: background .18s,color .18s; }
+.ranking-tabs button[aria-pressed="true"] { background: var(--accent-soft,#3e2e54); border-color: var(--accent,#9d72cb); color: var(--accent,#d2aaff); font-weight: 700; }
+.ranking-primary { margin: 0 0 14px; }
+.ranking-content .guild-rankings-table { max-width: 100%; overflow-x: auto; }
+.ranking-content .guild-rankings-table table { width: 100%; }
+.ranking-content footer { display: flex; gap: 8px; }
+@media(prefers-reduced-motion:reduce) { .ranking-tabs { scroll-behavior: auto; } .ranking-tabs button { transition: none; } }

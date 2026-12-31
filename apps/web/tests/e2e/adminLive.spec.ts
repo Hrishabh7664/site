@@ -93,6 +93,7 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
     const mobile=await phone.newPage();
     await mobile.addInitScript(token=>localStorage.setItem('campus_session_token',token),member.token);
     await mobile.goto('/leaderboards');
+    await mobile.getByRole('button',{name:'Academic',exact:true}).tap();
     await expect(mobile.getByRole('heading',{name:'Academic Top 50'})).toBeVisible();
     await expect(mobile.getByRole('cell',{name:'9.14',exact:true})).toBeVisible();
     await expect(mobile.getByRole('cell',{name:'9.40',exact:true})).toHaveCount(0);
@@ -106,6 +107,7 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
     expect(withdraw.status()).toBe(200);
     await expect(consent).not.toBeChecked();
     await mobile.goto('/leaderboards');
+    await mobile.getByRole('button',{name:'Academic',exact:true}).tap();
     await expect(mobile.getByText('No verified academic records with consent match these filters.')).toBeVisible();
   }finally{await phone.close();}
   const studentAward=`/api/admin/users/${member.user.id}/achievements/event_participation`;

@@ -16,7 +16,7 @@ test('verified students publish and discuss a College Corner post',async({page,r
   await page.getByRole('button',{name:'Publish discussion'}).click();
   let card=page.locator('.notice-card').filter({hasText:body});await expect(card).toBeVisible();
   await expect(card).toContainText('Anonymous');await expect(card).toContainText('Events');
-  await card.getByRole('button',{name:/Upvote discussion/}).click();
+  await expect(card.getByRole('button',{name:/Upvote discussion/})).toBeDisabled();
   await card.getByRole('button',{name:/replies/}).click();
   await card.getByLabel('Add a comment').fill('I will be there.');
   await card.getByRole('button',{name:'Comment'}).click();await expect(card).toContainText('I will be there.');

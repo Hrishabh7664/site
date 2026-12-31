@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { request } from '../../services/api';
-import type { Game } from '../../services/types';
 import FlairBadge from '../profile/FlairBadge';
 import './gamingRankings.css';
 
@@ -12,10 +11,11 @@ type Rank = {
 };
 type Page = { items: Rank[]; nextOffset: number | null };
 
-export default function GamingRankingsPanel({ games, onClose }: { games: Game[]; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [game, setGame] = useState('overall');
-  const [scope, setScope] = useState('college');
+const games=[['slither','Slither'],['paperio','Territory Trails'],['chess','Chess'],['tankwars','Tanks']] as const;
+const periods=[['daily','Daily'],['weekly','Weekly'],['monthly','Monthly'],['all','All-time']] as const;
+
+export function GamingRankings(){
+  const [game, setGame] = useState<string>('slither');
   const [period, setPeriod] = useState('all');
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -23,41 +23,19 @@ export default function GamingRankingsPanel({ games, onClose }: { games: Game[];
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    element.showModal();
-    return () => { element.close(); };
-  }, []);
-
-  useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ game, scope, period, offset: String(offset) });
+    const params = new URLSearchParams({ game, period, offset: String(offset) });
     setPage(null);
     setError(false);
     void request<Page>('/leaderboards/gaming?' + params.toString(), { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) setPage(result); })
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [game, scope, period, offset, retry]);
+  }, [game, period, offset, retry]);
 
-  return <dialog ref={dialog} className="guild-rankings" aria-labelledby="arcade-rankings-title"
-    onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header>
-      <h2 id="arcade-rankings-title">Arcade rankings</h2>
-      <button type="button" onClick={onClose} aria-label="Close rankings"><X size={20}/></button>
-    </header>
-    <div className="guild-rankings-filters">
-      <label>Game<select value={game} onChange={event => { setGame(event.target.value); setOffset(0); }}>
-        <option value="overall">All games</option>
-        {games.filter(item => item.status !== 'coming_soon').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
-      <label>Players<select value={scope} onChange={event => { setScope(event.target.value); setOffset(0); }}>
-        <option value="college">Entire college</option><option value="branch">My branch</option><option value="friends">Friends</option>
-      </select></label>
-      <label>Period<select value={period} onChange={event => { setPeriod(event.target.value); setOffset(0); }}>
-        <option value="all">All time</option><option value="daily">Today</option><option value="weekly">This week</option><option value="monthly">This month</option>
-      </select></label>
-    </div>
+  return <div className="ranking-content">
+    <div className="ranking-tabs" role="group" aria-label="Game">{games.map(([id,label])=><button type="button" key={id} aria-pressed={game===id} onClick={()=>{setGame(id);setOffset(0);}}>{label}</button>)}</div>
+    <div className="ranking-tabs" role="group" aria-label="Gaming period">{periods.map(([id,label])=><button type="button" key={id} aria-pressed={period===id} onClick={()=>{setPeriod(id);setOffset(0);}}>{label}</button>)}</div>
     {error ? <p role="alert">Rankings could not load. <button type="button" onClick={() => setRetry(value => value + 1)}>Retry</button></p>
       : !page ? <p role="status">Loading rankings…</p>
       : !page.items.length ? <p>No ranked matches for these filters.</p>
@@ -79,5 +57,16 @@ export default function GamingRankingsPanel({ games, onClose }: { games: Game[];
       <button type="button" disabled={!page || offset === 0} onClick={() => setOffset(Math.max(0, offset - 25))}>Previous</button>
       <button type="button" disabled={page?.nextOffset == null} onClick={() => { if (page?.nextOffset != null) setOffset(page.nextOffset); }}>Next</button>
     </footer>}
+  </div>;
+}
+
+export default function GamingRankingsPanel({onClose}:{onClose:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{const element=dialog.current;element?.showModal();return()=>element?.close();},[]);
+  return <dialog ref={dialog} className="guild-rankings" aria-labelledby="arcade-rankings-title"
+    onCancel={event=>{event.preventDefault();onClose();}}>
+    <header><h2 id="arcade-rankings-title">Arcade rankings</h2>
+      <button type="button" onClick={onClose} aria-label="Close rankings"><X size={20}/></button></header>
+    <GamingRankings/>
   </dialog>;
 }

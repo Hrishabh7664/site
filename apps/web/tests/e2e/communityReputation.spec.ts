@@ -30,8 +30,9 @@ test('a verified student accepts a helpful answer and sees the resulting communi
     const mobile=await phone.newPage();
     await mobile.addInitScript(token=>localStorage.setItem('campus_session_token',token),helper.token);
     await mobile.goto('/leaderboards');
-    await mobile.getByRole('button',{name:'Community rankings'}).tap();
-    const row=mobile.getByRole('row').filter({hasText:helper.user.visibleName});
-    await expect(row.getByRole('cell',{name:'5',exact:true})).toBeVisible();
+    await expect(mobile.getByRole('button',{name:'Community rankings'})).toHaveCount(0);
+    const score=await mobile.request.get('/api/leaderboards/community',{headers:token(helper)});
+    expect(score.status()).toBe(200);
+    expect((await score.json()).items).toContainEqual(expect.objectContaining({visibleName:helper.user.visibleName,points:5}));
   }finally{await phone.close();}
 });

@@ -1,0 +1,9 @@
+.profile-search-results .student-search-result { display: flex; align-items: center; gap: 6px; padding-right: 6px; }
+.student-search-result > a { flex: 1; min-width: 0; }
+.student-search-actions { flex: 0 0 auto; display: flex; gap: 3px; }
+.student-search-actions button { padding: 5px; padding-inline: 7px; font-size: .74rem; border: 1px solid var(--line); border-radius: 7px; background: var(--page); color: var(--ink); }
+.student-search-actions button:hover { background: var(--accent-soft); }
+@media(max-width:520px) { .profile-search-results .student-search-result { flex-wrap: wrap; padding: 0 6px 6px; } }
+.notifications-list .notification-row { display:flex; align-items:center; gap:4px; }
+.notifications-list .notification-row > button:first-child { flex:1; min-width:0; }
+.notifications-list .notification-row > button+button { width:auto; flex:0 0 auto; white-space:nowrap; }

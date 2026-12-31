@@ -31,7 +31,7 @@ test('verified visitors can discuss projects while members can publish and open 
     await shown.getByRole('button',{name:'Downvote'}).tap();
     await expect(shown.getByRole('button',{name:'Upvote'})).toHaveText(/-1/);
     await shown.getByRole('button',{name:/comments/}).tap();
-    await shown.getByLabel('Tech Hub comment').fill('Building together');
+    await shown.getByLabel('Add a comment').fill('Building together');
     await shown.getByRole('button',{name:'Comment',exact:true}).tap();
     await expect(shown).toContainText('Building together');
   }finally{await context.close();}
