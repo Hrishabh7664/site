@@ -123,7 +123,8 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
     const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({status:z.enum(['scheduled','open','cancelled']),startsAt:z.iso.datetime().optional(),
       registrationDeadline:z.iso.datetime().optional(),reason,confirm:z.literal('UPDATE')}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
     const changed=await transaction(async client=>{const found=await client.query(`UPDATE tournaments SET status=$2,starts_at=coalesce($3,starts_at),
-      registration_deadline=coalesce($4,registration_deadline) WHERE id=$1 AND status IN ('scheduled','open')
+      registration_deadline=coalesce($4,registration_deadline) WHERE id=$1 AND
+        (status IN ('scheduled','open') OR status='running' AND $2='cancelled')
         AND coalesce($4,registration_deadline,starts_at)<=coalesce($3,starts_at)
       RETURNING id`,[id.data,body.data.status,body.data.startsAt??null,body.data.registrationDeadline??null]);if(!found.rowCount)return false;
       await audit(client,actor(request),'tournament_update','tournament',id.data,body.data.reason,{status:body.data.status});return true;});return changed?{ok:true}:fail(reply,409,'TOURNAMENT_NOT_EDITABLE');

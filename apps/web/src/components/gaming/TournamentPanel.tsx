@@ -3,19 +3,25 @@ import { X } from 'lucide-react';
 import { request } from '../../services/api';
 import { messageApi, type Conversation } from '../../services/messageApi';
 import type { Game } from '../../services/types';
+import { connectSocket } from '../../services/socket';
+import { useLobbyStore } from '../../services/lobbyStore';
 import './gamingRankings.css';
 
 type Tournament = {
   id: string; title: string; gameId: string; startsAt: string; registrationDeadline: string;
   status: string; scope: string; teamSize: number; registered: boolean; canManage: boolean;
-  rules: { maxEntrants: number; notes?: string };
+  rules: { maxEntrants: number; notes?: string; cancellationReason?: string };
 };
-type Detail = Tournament & { participants: number; teams: number; teamInvitations: { id: string; name: string }[] };
+type Entry = {id:string;seed:number;place:number|null;name:string|null;players:{visibleName:string|null;isViewer:boolean}[]};
+type Fixture = {id:string;round:number;slot:number;status:string;entryA:string|null;entryB:string|null;
+  winnerId:string|null;decision:string|null;scheduledAt:string|null;roomCode:string|null};
+type Detail = Tournament & { participants: number; teams: number; teamInvitations: { id: string; name: string }[];
+  bracketEntries:Entry[];fixtures:Fixture[] };
 type Person = { id: string; visibleName: string | null };
 
 const scopeLabels: Record<string,string> = {college:'Entire college',branch:'Branch',group:'Friend group',private:'Private'};
 const post = (path: string, body: unknown, method = 'POST') =>
-  request<{ id?: string; ok?: boolean }>(path, { method, body: JSON.stringify(body) });
+  request<{ id?: string; ok?: boolean; code?: string }>(path, { method, body: JSON.stringify(body) });
 
 export default function TournamentPanel({ games, initialId, onClose }: { games: Game[]; initialId: string | null; onClose: () => void }) {
   const dialog=useRef<HTMLDialogElement>(null);
@@ -30,6 +36,7 @@ export default function TournamentPanel({ games, initialId, onClose }: { games: 
   const [confirmCancel,setConfirmCancel]=useState(false);
   const [friends,setFriends]=useState<Person[]>([]);
   const [groups,setGroups]=useState<Conversation[]>([]);
+  const [notice,setNotice]=useState('');
 
   useEffect(()=>{
     const element=dialog.current;
@@ -41,8 +48,6 @@ export default function TournamentPanel({ games, initialId, onClose }: { games: 
     const controller=new AbortController();
     const source=selected?'/tournaments/'+encodeURIComponent(selected):'/tournaments';
     setError('');
-    if(selected) setDetail(null);
-    else setItems(null);
     void request<Detail|{items:Tournament[]}>(source,{signal:controller.signal}).then(response=>{
       if(controller.signal.aborted)return;
       if('items' in response)setItems(response.items);
@@ -50,6 +55,22 @@ export default function TournamentPanel({ games, initialId, onClose }: { games: 
     }).catch(cause=>{if(!controller.signal.aborted)setError((cause as Error).message);});
     return ()=>controller.abort();
   },[selected,version]);
+  useEffect(()=>{
+    setDetail(null);
+    setNotice('');
+    if(!selected)return;
+    const socket=connectSocket();
+    const watch=()=>socket.emit('tournament:watch',selected);
+    const updated=(event:{id:string})=>{if(event.id===selected)setVersion(value=>value+1);};
+    socket.on('connect',watch);
+    socket.on('tournament:updated',updated);
+    if(socket.connected)watch();
+    return ()=>{
+      socket.off('connect',watch);
+      socket.off('tournament:updated',updated);
+      if(socket.connected)socket.emit('tournament:watch',null);
+    };
+  },[selected]);
   useEffect(()=>{
     let active=true;
     void Promise.all([request<{items:Person[]}>('/friends'),messageApi.list()]).then(([friends,conversations])=>{
@@ -66,6 +87,8 @@ export default function TournamentPanel({ games, initialId, onClose }: { games: 
     try {
       const result=await post(path,payload,method);
       if(path==='/tournaments'&&result.id){setSelected(result.id);setCreating(false);}
+      if(result.code){await useLobbyStore.getState().joinRoom(result.code);onClose();return;}
+      if(path.endsWith('/check-in'))setNotice('Checked in for this match.');
       setConfirmCancel(false);
       setVersion(value=>value+1);
     }catch(cause){setError((cause as Error).message);}
@@ -85,6 +108,11 @@ export default function TournamentPanel({ games, initialId, onClose }: { games: 
     });
   }
   const gameName=(id:string)=>games.find(game=>game.id===id)?.name??id;
+  const entries=new Map(detail?.bracketEntries.map(entry=>[entry.id,entry]));
+  const label=(entryId:string|null)=>{
+    const entry=entryId?entries.get(entryId):undefined;
+    return entry?(entry.name??entry.players.map(player=>player.visibleName??'Student').join(', '))||`Seed ${entry.seed}`:'To be determined';
+  };
 
   return <dialog className="guild-rankings guild-tournaments" ref={dialog} aria-labelledby="guild-tournaments-title"
     onCancel={event=>{event.preventDefault();onClose();}}>
@@ -92,6 +120,7 @@ export default function TournamentPanel({ games, initialId, onClose }: { games: 
       <button type="button" onClick={onClose} aria-label="Close tournaments"><X size={20}/></button>
     </header>
     {error&&<p role="alert">{error}</p>}
+    {notice&&<p role="status">{notice}</p>}
     {selected&&<button type="button" onClick={()=>{setSelected(null);setConfirmCancel(false);}}>All tournaments</button>}
     {!selected&&!creating&&<button type="button" onClick={()=>setCreating(true)}>Organize tournament</button>}
     {creating&&!selected&&<form className="guild-rankings-filters" onSubmit={schedule}>
@@ -119,6 +148,7 @@ export default function TournamentPanel({ games, initialId, onClose }: { games: 
       <p>Starts {new Date(detail.startsAt).toLocaleString()} · Registration closes {new Date(detail.registrationDeadline).toLocaleString()}</p>
       <p>{detail.participants} registered {detail.participants===1?'player':'players'}{detail.teamSize>1&&` · ${detail.teams} of ${detail.rules.maxEntrants} teams · ${detail.teamSize} players per team`}</p>
       {detail.rules.notes&&<p>{detail.rules.notes}</p>}
+      {detail.rules.cancellationReason&&<p>{detail.rules.cancellationReason}</p>}
       {detail.registered&&<p role="status">You are registered.</p>}
       {detail.status==='open'&&Date.parse(detail.registrationDeadline)>Date.now()&&!detail.registered&&
         (detail.teamSize===1?<button type="button" disabled={busy} onClick={()=>void act(`/tournaments/${detail.id}/join`,{})}>Register</button>:<>
@@ -136,11 +166,41 @@ export default function TournamentPanel({ games, initialId, onClose }: { games: 
             <button type="submit" disabled={busy}>Register team</button>
           </form>
         </>)}
-      {detail.canManage&&['private','group'].includes(detail.scope)&&['scheduled','open'].includes(detail.status)&&
+      {detail.canManage&&['private','group'].includes(detail.scope)&&['scheduled','open','running'].includes(detail.status)&&
         (confirmCancel?<p>Cancel this tournament? <button type="button" disabled={busy} onClick={()=>
           void act(`/tournaments/${detail.id}`,{status:'cancelled'},'PATCH')}>Confirm cancellation</button>
           <button type="button" onClick={()=>setConfirmCancel(false)}>Keep tournament</button></p>
           :<button type="button" onClick={()=>setConfirmCancel(true)}>Cancel tournament</button>)}
+      {detail.canManage&&['private','group'].includes(detail.scope)&&detail.status==='open'&&Date.parse(detail.registrationDeadline)<=Date.now()&&
+        <button type="button" disabled={busy} onClick={()=>void act(`/tournaments/${detail.id}/bracket`,{})}>Generate bracket</button>}
+      {!!detail.fixtures.length&&<>
+        <h3>Single-elimination bracket</h3>
+        <ol className="guild-tournament-list">{detail.fixtures.map(fixture=>{
+          const isPlayer=[fixture.entryA,fixture.entryB].some(id=>id&&entries.get(id)?.players.some(player=>player.isViewer));
+          const path=`/tournaments/${detail.id}/fixtures/${fixture.id}`;
+          return <li key={fixture.id}>
+            <strong>{fixture.round===0?'Third-place playoff':`Round ${fixture.round}, match ${fixture.slot+1}`}</strong>
+            <span>{label(fixture.entryA)} vs {label(fixture.entryB)}</span>
+            {fixture.scheduledAt&&<time dateTime={fixture.scheduledAt}>{new Date(fixture.scheduledAt).toLocaleString()}</time>}
+            {fixture.status==='decided'&&<span>{fixture.winnerId?`Winner: ${label(fixture.winnerId)}`:'No winner'} · {fixture.decision?.replaceAll('_',' ')}</span>}
+            {fixture.status==='ready'&&isPlayer&&<>
+              <button type="button" disabled={busy} onClick={()=>void act(path+'/check-in',{})}>Check in</button>
+              <button type="button" disabled={busy} onClick={()=>void act(path+'/room',{})}>{fixture.roomCode?'Join match room':'Open match room'}</button>
+            </>}
+            {fixture.status==='ready'&&detail.canManage&&['private','group'].includes(detail.scope)&&<form onSubmit={event=>{
+              event.preventDefault();
+              const date=new Date(String(new FormData(event.currentTarget).get('scheduled')));
+              if(Number.isNaN(date.getTime()))return;
+              void act(path+'/schedule',{startsAt:date.toISOString()},'PATCH');
+            }}><label>Reschedule <input name="scheduled" type="datetime-local" required/></label>
+              <button type="submit" disabled={busy}>Save schedule</button></form>}
+          </li>;
+        })}</ol>
+        {detail.status==='completed'&&<><h3>Final standings</h3><ol>
+          {detail.bracketEntries.filter(entry=>entry.place).sort((a,b)=>a.place!-b.place!)
+            .map(entry=><li key={entry.id} value={entry.place!}>{label(entry.id)}</li>)}
+        </ol></>}
+      </>}
     </section>:!error&&<p role="status">Loading tournament…</p>)}
   </dialog>;
 }

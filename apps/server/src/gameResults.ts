@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { pool, redis } from "./db/clients.js";
 import type { Handoff } from "./services/roomService.js";
 import { lockGamingRankings, updateGamingRankings } from './gamingRankings.js';
+import { applyTournamentOutcome, bindTournamentMatch, tournamentUpdated } from './tournamentBrackets.js';
 
 export type ResultInput={sessionId:string;gameId:string;roomCode:string;startedAt:string;endedAt:string;status:"completed";players:Array<{userId:string;score:number;rank:number;winner:boolean}>};
 export class ResultError extends Error {constructor(readonly code:string){super(code);}}
@@ -18,10 +19,11 @@ export async function recordAbandonedMatch(input:{sessionId:string;gameId:string
   throw new ResultError(match.rowCount?'RESULT_CONFLICT':'MATCH_NOT_FOUND');
 }
 
-export async function recordMatchStart(handoff:Handoff,existingClient?:PoolClient){const client=existingClient??await pool.connect();try{if(!existingClient)await client.query("BEGIN");
+export async function recordMatchStart(handoff:Handoff,existingClient?:PoolClient,binding?:{id:string;fixtureId:string;hostId:string}){const client=existingClient??await pool.connect();try{if(!existingClient)await client.query("BEGIN");
   await client.query("INSERT INTO game_matches(id,game_id,room_code,server_id,map,mode,clock_seconds,status) VALUES($1,$2,$3,$4,$5,$6,$7,'started')",[handoff.sessionId,handoff.gameId,handoff.roomCode,handoff.connection.serverId,handoff.config.map,handoff.config.mode,handoff.config.clockSeconds??null]);
   for(const player of handoff.players)await client.query("INSERT INTO game_match_participants(match_id,user_id) VALUES($1,$2)",[handoff.sessionId,player.id]);
-  if(!existingClient)await client.query("COMMIT");}catch(error){if(!existingClient)await client.query("ROLLBACK");throw error;}finally{if(!existingClient)client.release();}}
+  if(binding)await bindTournamentMatch(client,binding,handoff);
+  if(!existingClient){await client.query("COMMIT");if(binding)tournamentUpdated(binding.id);}}catch(error){if(!existingClient)await client.query("ROLLBACK");throw error;}finally{if(!existingClient)client.release();}}
 
 export async function recordMatchResult(input:ResultInput,serverId:string,existingClient?:PoolClient){const canonical={...input,players:[...input.players].sort((a,b)=>a.userId.localeCompare(b.userId))};const digest=createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
  const client=existingClient??await pool.connect();try{if(!existingClient)await client.query("BEGIN");
@@ -47,7 +49,8 @@ export async function recordMatchResult(input:ResultInput,serverId:string,existi
     ranking_order=nextval('gaming_result_order'),result_player_count=$4,result_has_winner=$5 WHERE id=$1`,
   [input.sessionId,input.endedAt,digest,submitted.size,winners.length>0]);
   await updateGamingRankings(client, { chessMatch: input.gameId === 'chess' ? input.sessionId : undefined });
-  if(!existingClient)await client.query("COMMIT");return {idempotent:false};
+  const tournamentId=await applyTournamentOutcome(client,canonical);
+  if(!existingClient){await client.query("COMMIT");if(tournamentId)tournamentUpdated(tournamentId);}return {idempotent:false};
  }catch(error){if(!existingClient)await client.query("ROLLBACK");throw error;}finally{if(!existingClient)client.release();}}
 
 export async function interruptFailedMatches(){const matches=await pool.query("SELECT id,server_id,room_code FROM game_matches WHERE status='started' AND started_at<now()-interval '30 seconds' ORDER BY started_at LIMIT 50");let count=0;

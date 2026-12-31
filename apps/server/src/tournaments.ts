@@ -2,9 +2,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { session } from './auth.js';
-import { transaction } from './adminRoutes.js';
+import { audit, transaction } from './adminRoutes.js';
 import { pool } from './db/clients.js';
 import { notify } from './notifications.js';
+import { createRoom, gameList, getRoom, type Room } from './services/roomService.js';
+import { BracketError, checkInForFixture, generateTournamentBracket, scheduledFixture, tournamentRoomRoster, tournamentUpdated }
+  from './tournamentBrackets.js';
 
 const uuid = z.string().uuid();
 export const tournamentDefinition = z.object({
@@ -41,7 +44,7 @@ export async function insertTournament(client: PoolClient, hostId: string, input
   return rows[0].id as string;
 }
 
-type Viewer = { id: string; branch: string | null; role: string };
+type Viewer = { id: string; branch: string | null; role: string; username: string; displayName: string; avatarUrl: string; flair: string | null };
 type Tournament = {
   id: string; title: string; gameId: string; status: string; startsAt: Date;
   registrationDeadline: Date; scope: Definition['scope']; teamSize: number;
@@ -54,14 +57,21 @@ class TournamentError extends Error {
 async function viewer(app: FastifyInstance, request: FastifyRequest) {
   const account = await session(app, request);
   if (!account) throw new TournamentError(401, 'UNAUTHORIZED');
-  const { rows } = await pool.query<Viewer>('SELECT id,branch,role FROM users WHERE id=$1 AND email_verified_at IS NOT NULL',[account.id]);
-  if (!rows[0]) throw new TournamentError(403,'VERIFIED_EMAIL_REQUIRED');
-  return rows[0];
+  const verified=await verifiedViewer(account.id);
+  if (!verified) throw new TournamentError(403,'VERIFIED_EMAIL_REQUIRED');
+  return verified;
 }
 
 function failure(reply: FastifyReply, error: unknown) {
-  if (error instanceof TournamentError) return reply.code(error.status).send({ error: { code: error.code } });
+  if (error instanceof TournamentError||error instanceof BracketError) return reply.code(error.status).send({ error: { code: error.code } });
+  if (error instanceof Error && error.message==='USER_IN_OTHER_ROOM') return reply.code(409).send({error:{code:error.message}});
   throw error;
+}
+
+async function verifiedViewer(id:string){
+  const { rows } = await pool.query<Viewer>(`SELECT id,branch,role,username,visible_name AS "displayName",avatar_url AS "avatarUrl",flair FROM users
+    WHERE id=$1 AND email_verified_at IS NOT NULL AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now())`,[id]);
+  return rows[0];
 }
 
 const tournamentColumns = `t.id,t.title,t.game_id AS "gameId",t.status,t.starts_at AS "startsAt",t.scope,t.team_size AS "teamSize",t.rules,
@@ -85,10 +95,31 @@ async function tournament(conn: Pool | PoolClient, user: Viewer, id: string, loc
   return rows[0];
 }
 
+export async function canWatchTournament(userId:string, raw:unknown) {
+  const parsed=uuid.safeParse(raw);
+  if(!parsed.success)return false;
+  const user=await verifiedViewer(userId);
+  if(!user)return false;
+  try { await tournament(pool,user,parsed.data); return true; }
+  catch(error){ if(error instanceof TournamentError)return false; throw error; }
+}
+
 function tournamentId(request: FastifyRequest) {
   const parsed = uuid.safeParse((request.params as {id:string}).id);
   if (!parsed.success) throw new TournamentError(400,'INVALID_TOURNAMENT');
   return parsed.data;
+}
+
+function fixtureId(request:FastifyRequest){
+  const parsed=uuid.safeParse((request.params as {fixtureId:string}).fixtureId);
+  if(!parsed.success)throw new TournamentError(400,'INVALID_TOURNAMENT_MATCH');
+  return parsed.data;
+}
+
+async function authorizeOrganizer(client:PoolClient,user:Viewer,id:string,why?:string){
+  const event=await tournament(client,user,id,true);
+  if(!event.canManage)throw new TournamentError(403,'TOURNAMENT_ORGANIZER_REQUIRED');
+  if(user.role==='super_admin'&&!why)throw new TournamentError(400,'AUDIT_REASON_REQUIRED');
 }
 
 function assertRegistration(t: Tournament, user: Viewer) {
@@ -133,7 +164,24 @@ export function tournamentRoutes(app: FastifyInstance) {
         (SELECT count(*)::int FROM tournament_teams WHERE tournament_id=$1) AS teams`,[id]);
       const invitations=await pool.query(`SELECT team.id,team.name FROM tournament_team_invitations i
         JOIN tournament_teams team ON team.id=i.team_id WHERE team.tournament_id=$1 AND i.user_id=$2`,[id,user.id]);
-      return {...details,...counts.rows[0],teamInvitations:invitations.rows};
+      const [matches,entries]=await Promise.all([
+        pool.query(`SELECT id,round,slot,status,entry_a AS "entryA",entry_b AS "entryB",winner_id AS "winnerId",
+          decision,scheduled_at AS "scheduledAt",
+          CASE WHEN EXISTS (SELECT 1 FROM tournament_bracket_players p WHERE p.tournament_id=$1 AND p.user_id=$2
+            AND p.entry_id IN (f.entry_a,f.entry_b)) THEN room_code ELSE NULL END AS "roomCode"
+          FROM tournament_fixtures f WHERE tournament_id=$1 ORDER BY (round=0),round,slot`,[id,user.id]),
+        pool.query(`SELECT b.id,b.seed,b.place,tm.name,
+          coalesce(jsonb_agg(jsonb_build_object('visibleName', CASE WHEN u.id=$2 OR (
+            (u.privacy_profile='college' OR u.privacy_profile='friends' AND EXISTS (SELECT 1 FROM friendships g
+              WHERE g.user_low=least($2::uuid,u.id) AND g.user_high=greatest($2::uuid,u.id)))
+            AND NOT EXISTS (SELECT 1 FROM user_blocks k WHERE (k.blocker_id=$2 AND k.blocked_id=u.id) OR
+              (k.blocked_id=$2 AND k.blocker_id=u.id))) THEN u.visible_name END,'isViewer',u.id=$2) ORDER BY u.id)
+              FILTER (WHERE u.id IS NOT NULL),'[]'::jsonb) AS players
+          FROM tournament_bracket_entries b LEFT JOIN tournament_teams tm ON tm.id=b.team_id
+          LEFT JOIN tournament_bracket_players p ON p.entry_id=b.id LEFT JOIN users u ON u.id=p.user_id
+          WHERE b.tournament_id=$1 GROUP BY b.id,tm.name ORDER BY b.seed`,[id,user.id]),
+      ]);
+      return {...details,...counts.rows[0],teamInvitations:invitations.rows,fixtures:matches.rows,bracketEntries:entries.rows};
     } catch(error) { return failure(reply,error); }
   });
 
@@ -180,7 +228,8 @@ export function tournamentRoutes(app: FastifyInstance) {
       const teamId=await transaction(async client=>{
         const t=await tournament(client,user,id,true);
         assertRegistration(t,user);
-        if(t.registered) throw new TournamentError(409,'ALREADY_REGISTERED');
+        const existing=await client.query('SELECT 1 FROM tournament_entries WHERE tournament_id=$1 AND user_id=$2',[id,user.id]);
+        if(existing.rowCount) throw new TournamentError(409,'ALREADY_REGISTERED');
         if(t.teamSize!==invitees.length+1) throw new TournamentError(400,'INVALID_TEAM_SIZE');
         await assertInvitees(client,user,invitees,id);
         const count=await client.query('SELECT count(*)::int AS count FROM tournament_teams WHERE tournament_id=$1',[id]);
@@ -206,8 +255,8 @@ export function tournamentRoutes(app: FastifyInstance) {
       const teamId=parsed.data.teamId;
       await transaction(async client=>{
         const t=await tournament(client,user,id,true);
-        if(t.registered) {
-          const old=await client.query('SELECT team_id FROM tournament_entries WHERE tournament_id=$1 AND user_id=$2',[id,user.id]);
+        const old=await client.query('SELECT team_id FROM tournament_entries WHERE tournament_id=$1 AND user_id=$2',[id,user.id]);
+        if(old.rowCount) {
           if((old.rows[0]?.team_id??null)===(teamId??null)) return;
           throw new TournamentError(409,'ALREADY_REGISTERED');
         }
@@ -240,10 +289,75 @@ export function tournamentRoutes(app: FastifyInstance) {
       await transaction(async client=>{
         const t=await tournament(client,user,id,true);
         if(!t.canManage||t.scope==='college'||t.scope==='branch') throw new TournamentError(403,'TOURNAMENT_ORGANIZER_REQUIRED');
-        const changed=await client.query("UPDATE tournaments SET status='cancelled' WHERE id=$1 AND status IN ('scheduled','open')",[id]);
+        const changed=await client.query("UPDATE tournaments SET status='cancelled' WHERE id=$1 AND status IN ('scheduled','open','running')",[id]);
         if(!changed.rowCount) throw new TournamentError(409,'TOURNAMENT_NOT_EDITABLE');
       });
       return {ok:true};
+    } catch(error) { return failure(reply,error); }
+  });
+
+  const auditReason=z.string().trim().min(10).max(1000).optional();
+  app.post('/api/tournaments/:id/bracket',async(request,reply)=>{
+    try {
+      const user=await viewer(app,request), id=tournamentId(request);
+      const input=z.object({reason:auditReason}).strict().parse(request.body??{});
+      await transaction(async client=>{
+        await authorizeOrganizer(client,user,id,input.reason);
+        await generateTournamentBracket(client,id);
+        if(user.role==='super_admin')await audit(client,user.id,'tournament_bracket_generate','tournament',id,input.reason!);
+      });
+      tournamentUpdated(id);
+      return {ok:true};
+    } catch(error) { return error instanceof z.ZodError?reply.code(400).send({error:{code:'INVALID_INPUT'}}):failure(reply,error); }
+  });
+
+  app.patch('/api/tournaments/:id/fixtures/:fixtureId/schedule',async(request,reply)=>{
+    try {
+      const user=await viewer(app,request), id=tournamentId(request), match=fixtureId(request);
+      const input=z.object({startsAt:z.iso.datetime(),reason:auditReason}).strict().parse(request.body);
+      await transaction(async client=>{
+        await authorizeOrganizer(client,user,id,input.reason);
+        await scheduledFixture(client,id,match,input.startsAt);
+        if(user.role==='super_admin')await audit(client,user.id,'tournament_match_schedule','tournament',id,input.reason!,{fixtureId:match});
+      });
+      tournamentUpdated(id);
+      return {ok:true};
+    } catch(error) { return error instanceof z.ZodError?reply.code(400).send({error:{code:'INVALID_INPUT'}}):failure(reply,error); }
+  });
+
+  app.post('/api/tournaments/:id/fixtures/:fixtureId/check-in',async(request,reply)=>{
+    try {
+      const user=await viewer(app,request), id=tournamentId(request), match=fixtureId(request);
+      await transaction(async client=>{
+        await tournament(client,user,id,true);
+        await checkInForFixture(client,id,match,user.id);
+      });
+      return {ok:true};
+    } catch(error) { return failure(reply,error); }
+  });
+
+  app.post('/api/tournaments/:id/fixtures/:fixtureId/room',async(request,reply)=>{
+    try {
+      const user=await viewer(app,request), id=tournamentId(request), match=fixtureId(request);
+      const result=await transaction(async client=>{
+        await tournament(client,user,id,true);
+        const roster=await tournamentRoomRoster(client,id,match,user.id);
+        if(roster.roomCode){
+          const current=await getRoom(roster.roomCode);
+          if(current?.tournament?.fixtureId===match)return {room:current,notify:[]};
+        }
+        const game=gameList.find(item=>item.id===roster.gameId);
+        if(!game)throw new TournamentError(409,'GAME_UNAVAILABLE');
+        const room=await createRoom(user,{gameId:game.id,map:game.id==='tankwars'?'Random':game.maps[0]??'Default',
+          mode:game.modes[0]??'standard',maxPlayers:roster.playerIds.length,visibility:'private'},false,
+        {id,fixtureId:match,playerIds:roster.playerIds});
+        await client.query('UPDATE tournament_fixtures SET room_code=$2 WHERE id=$1',[match,room.code]);
+        return {room,notify:roster.playerIds};
+      });
+      await Promise.all(result.notify.map(recipient=>notify(recipient,user.id,'game_invite',match+result.room.code,
+        'Your tournament match room is ready.','/gaming?room='+result.room.code)));
+      tournamentUpdated(id);
+      return {code:(result.room as Room).code};
     } catch(error) { return failure(reply,error); }
   });
 }

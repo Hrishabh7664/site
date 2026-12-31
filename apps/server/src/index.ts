@@ -23,7 +23,8 @@ import { notificationRoutes, setNotificationIO } from "./notifications.js";
 import { drainMediaCleanup } from "./services/mediaCleanup.js";
 import { recordAbandonedMatch, recordMatchResult, ResultError, interruptFailedMatches } from "./gameResults.js";
 import { gamingRankingRoutes } from './gamingRankings.js';
-import { tournamentRoutes } from './tournaments.js';
+import { canWatchTournament, tournamentRoutes } from './tournaments.js';
+import { BracketError, reviewTournamentDeadlines, setBracketIO } from './tournamentBrackets.js';
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
@@ -48,7 +49,7 @@ app.addHook('preHandler',async(request,reply)=>{
   if(path==='/api/communities'&&!(await setting('community_creation_enabled')))return reply.code(403).send({error:{code:'COMMUNITY_CREATION_DISABLED'}});
 });
 authRoutes(app); adminAuthRoutes(app); await app.register(adminRoutes,{prefix:'/api/admin'});await app.register(adminOperations,{prefix:'/api/admin'}); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
-const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);setNotificationIO(io);setAdminIO(io);
+const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);setNotificationIO(io);setAdminIO(io);setBracketIO(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
 app.decorateRequest("player", null as unknown as PlayerSummary);
 type AuthRequest=FastifyRequest;
@@ -138,12 +139,12 @@ app.post('/api/chess/:id/rematch',auth,async(req:AuthRequest,reply)=>{
 });
 tournamentRoutes(app);
 app.get("/api/rooms",auth,async(req:any)=>({rooms:await listRooms(String(req.query.gameId??""))}));
-app.get("/api/rooms/code/:code",auth,async(req:any,reply)=>{const room=await getRoom(String(req.params.code).toUpperCase());return room??reply.code(404).send({error:{code:"ROOM_NOT_FOUND",message:"Room not found or expired."}});});
+app.get("/api/rooms/code/:code",auth,async(req:any,reply)=>{const room=await getRoom(String(req.params.code).toUpperCase());return room&&(!room.tournament||room.tournament.playerIds.includes(req.player.id))?room:reply.code(404).send({error:{code:"ROOM_NOT_FOUND",message:"Room not found or expired."}});});
 app.post("/api/rooms",{...auth},async(req:AuthRequest,reply)=>{const p=createSchema.safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const game=(await availableGames()).find(g=>g.id===p.data.gameId);if(!game||game.status!=="active"||p.data.maxPlayers>game.maxPlayers||!allowsRoomMap(game,p.data.map)||!game.modes.includes(p.data.mode))return failure(new Error("INVALID_INPUT"),reply);const room=await createRoom(req.player,p.data);if(room.gameId!=="tankwars"||room.visibility==="public")io.emit("room:created",{room:summary(room)});return room;}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/join",auth,async(req:AuthRequest,reply)=>{try{const room=await joinRoom((req.params as any).code,req.player);io.to(`room:${room.code}`).emit("room:state",room);return room;}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/leave",auth,async(req:AuthRequest,reply)=>{try{return await leaveRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
 app.post("/api/rooms/:code/ready",auth,async(req:AuthRequest,reply)=>{try{return await setReady((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
-app.post("/api/rooms/:code/start",auth,async(req:AuthRequest,reply)=>{try{return await startRoom((req.params as any).code,req.player.id);}catch(e){return failure(e,reply);}});
+app.post("/api/rooms/:code/start",auth,async(req:AuthRequest,reply)=>{try{return await startRoom((req.params as any).code,req.player.id);}catch(e){return e instanceof BracketError?reply.code(e.status).send({error:{code:e.code}}):failure(e,reply);}});
 app.post("/api/matchmaking/quick",auth,async(req:AuthRequest,reply)=>{const p=z.object({gameId:z.string(),mode:z.enum(["blitz","rapid"]).optional()}).safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const out=await quickMatch(req.player,p.data.gameId,p.data.mode);if(out.joined.players.length===1)io.emit("room:created",{room:out.room});return out;}catch(e){return failure(e,reply);}});
 app.post("/api/session/result",auth,async(_req,reply)=>reply.code(403).send({error:{code:"SERVER_ONLY",message:"Match results are recorded by the game server."}}));
 app.setErrorHandler((error,_req,reply)=>{app.log.error(error);const issue=error as {statusCode?:number;message?:string};const status=issue.statusCode&&issue.statusCode>=400&&issue.statusCode<500?issue.statusCode:500;reply.code(status).send({error:{code:status===500?"INTERNAL_ERROR":"INVALID_REQUEST",message:status===500?"Something went wrong.":issue.message}});});
@@ -201,6 +202,12 @@ io.on("connection",socket=>{const user=socket.data.user as PlayerSummary;socket.
    await broadcastPresence();
  });
  socket.on('arcade:leave',async()=>leaveArcade(user.id,socket.id));
+ socket.on('tournament:watch',async(id:unknown)=>{
+   try{
+     for(const room of socket.rooms)if(room.startsWith('tournament:'))socket.leave(room);
+     if(await canWatchTournament(user.id,id))await socket.join(`tournament:${String(id)}`);
+   }catch{app.log.warn('Tournament subscription failed');}
+ });
  socket.on("conversation:subscribe",async({conversationId}:{conversationId:string},ack?: (value:unknown)=>void)=>{if(!await membership(String(conversationId),user.id)){ack?.({ok:false,error:"CONVERSATION_FORBIDDEN"});return;}socket.join(`conversation:${conversationId}`);ack?.({ok:true});});
  socket.on("conversation:unsubscribe",({conversationId}:{conversationId:string})=>socket.leave(`conversation:${String(conversationId)}`));
  socket.on("message:send",async({conversationId,message}:{conversationId:string;message:unknown},ack?: (value:unknown)=>void)=>{try{if(!(await setting('messaging_enabled'))){ack?.({ok:false,error:'MESSAGING_DISABLED'});return;}const created=await createMessage(String(conversationId),user.id,message);ack?.({ok:true,message:created});}catch(cause){ack?.({ok:false,error:(cause as Error).message});}});
@@ -222,5 +229,7 @@ const presenceInterval=setInterval(()=>{void broadcastPresence();},5000);presenc
 const cleanupTimer=setInterval(()=>{void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));},60*60*1000);
 cleanupTimer.unref();app.addHook('onClose',async()=>clearInterval(cleanupTimer));
 const matchCleanupTimer=setInterval(()=>{void interruptFailedMatches().catch(()=>app.log.error("Match failure cleanup failed"));},15000);matchCleanupTimer.unref();app.addHook("onClose",async()=>clearInterval(matchCleanupTimer));
+const tournamentTimer=setInterval(()=>{void reviewTournamentDeadlines().catch(()=>app.log.error('Tournament deadline review failed'));},30000);
+tournamentTimer.unref();app.addHook('onClose',async()=>clearInterval(tournamentTimer));
 await app.listen({port,host:"0.0.0.0"});
 void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));
