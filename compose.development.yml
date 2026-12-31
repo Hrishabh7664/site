@@ -1,0 +1,73 @@
+name: guild-dev
+
+x-game-dev: &game-dev
+  build:
+    context: ./apps/game-server
+    target: build
+  command: ["npm", "run", "dev"]
+  volumes:
+    - ./apps/game-server/src:/app/src:ro
+
+services:
+  gateway:
+    ports: !override ["127.0.0.1:8180:80"]
+  mailpit:
+    ports: !override ["127.0.0.1:8125:8025"]
+  web:
+    build:
+      target: web-build
+    command: ["npm", "run", "dev", "--", "--port", "80", "--strictPort"]
+    environment:
+      GUILD_DEV_IN_COMPOSE: "1"
+    volumes:
+      - ./apps/web/src:/app/web/src:ro
+      - ./apps/web/index.html:/app/web/index.html:ro
+      - ./apps/web/vite.config.ts:/app/web/vite.config.ts:ro
+  slither:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      target: slither-build
+    command: ["npm", "run", "dev"]
+    environment:
+      GUILD_DEV_IN_COMPOSE: "1"
+    volumes:
+      - ./apps/games/slither/src:/app/slither/src:ro
+      - ./apps/games/slither/index.html:/app/slither/index.html:ro
+      - ./apps/games/slither/vite.config.ts:/app/slither/vite.config.ts:ro
+  server:
+    build:
+      context: ./apps/server
+      target: build
+    command: ["npm", "run", "dev"]
+    environment:
+      PUBLIC_URL: http://localhost:8180
+      COLLEGE_EMAIL_DOMAINS: guild.test
+      EMAIL_PROVIDER: mailpit
+      SMTP_FROM: ""
+      DATABASE_URL: postgres://arcade:arcade@postgres:5432/campus_arcade
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: development-only-change-me
+      AUTH_CHALLENGE_SECRET: local-challenge-secret-change-me
+      GAME_PUBLIC_SERVER_IDS: local-1,local-2
+      GAME_INTERNAL_SECRET: development-only-game-internal-secret-change-me
+      MEDIA_STORAGE_PROVIDER: local
+    volumes:
+      - ./apps/server/src:/app/src:ro
+  game-server:
+    <<: *game-dev
+    environment:
+      REDIS_URL: redis://redis:6379
+      GAME_INTERNAL_SECRET: development-only-game-internal-secret-change-me
+  game-server-2:
+    <<: *game-dev
+    environment:
+      REDIS_URL: redis://redis:6379
+      GAME_INTERNAL_SECRET: development-only-game-internal-secret-change-me
+  migrate:
+    environment:
+      DATABASE_URL: postgres://arcade:arcade@postgres:5432/campus_arcade
+      REDIS_URL: redis://redis:6379
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: arcade

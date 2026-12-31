@@ -1,7 +1,37 @@
-# Local Phase 1 development
+# Guild development
 
-Copy `.env.example` to `.env` and set `COLLEGE_EMAIL_DOMAINS` to a domain authorized for your local test addresses. Set non-default secrets for any shared deployment. Local Mailpit receives verification and recovery email at <http://localhost:8025>. Start the stack with `docker compose up -d --build --wait`; the app is at <http://localhost:8080>. The `migrate` service runs before the server.
+Install Docker with current Compose v2 and Node.js 22. Start the watch stack in its own project. It uses a fresh PostgreSQL volume, Redis, local media and Mailpit.
 
-Build the three packages with `npm --prefix apps/server run build`, `npm --prefix apps/web run build`, and `npm --prefix apps/games/slither run build`. Set `TEST_COLLEGE_DOMAIN`, `TEST_PROFILE_EMAIL`, `TEST_PROFILE_PASSWORD`, `TEST_SECOND_EMAIL`, and `TEST_SECOND_PASSWORD` to two verified local accounts before running `npm --prefix apps/server run test:integration`. Browser tests use Mailpit and create disposable accounts: set `TEST_COLLEGE_DOMAIN` and run `npm --prefix apps/web run test:e2e`. These browser tests use an installed Microsoft Edge browser and run at desktop and 390px widths.
+```sh
+docker compose --env-file .env.example -p guild-dev -f docker-compose.yml -f compose.development.yml up -d --build --wait
+```
 
-Tests write disposable accounts and custom communities to the local development database. They do not reset the volume. Production SMTP host, credentials, sender identity, and the college domain must be configured and verified by the operator before deployment. Avatar upload is deferred; the current profile displays an existing avatar URL.
+Open <http://localhost:8180> and use <http://localhost:8125> for Mailpit. Vite watches web and Slither sources. The API and both game workers restart when their source files change. Rebuild after changing a package manifest or adding a migration. The local primary project uses its existing `.env` and remains available at <http://localhost:8080>.
+
+Set `GUILD_DEV_SEED_PASSWORD` in your terminal to a password of at least 16 characters, then run `node scripts/seed-development.mjs`. The script creates two disposable `guild.test` students through registration and Mailpit verification and prints their addresses. Sign in using the password you set. This intentionally uses local synthetic addresses and writes to the development project.
+
+Apply new migrations and recreate the affected application services with the same `up -d --build --wait` command. The migration job takes a PostgreSQL advisory lock and can be rerun. To stop development without removing data, use the same Compose flags and `down`. If you explicitly want a fresh development database, confirm `docker compose -p guild-dev ps` lists only your disposable project, then run the command below. The primary `site` project and managed production databases have separate lifecycles.
+
+```sh
+docker compose --env-file .env.example -p guild-dev -f docker-compose.yml -f compose.development.yml down --volumes
+```
+
+## Checks
+
+```sh
+npm ci
+npm ci --prefix apps/server
+npm ci --prefix apps/web
+npm ci --prefix apps/game-server
+npm ci --prefix apps/games/slither
+npm run lint
+npm run check:architecture
+node scripts/run-compose-tests.mjs api
+node scripts/run-compose-tests.mjs game
+node scripts/run-compose-tests.mjs arcade
+node scripts/run-compose-tests.mjs browser
+node scripts/run-compose-tests.mjs load
+node scripts/smoke-production.mjs
+```
+
+The browser runner defaults to Microsoft Edge. To use Playwright Chromium, install it with `npm --prefix apps/web exec -- playwright install chromium` and set `PLAYWRIGHT_CHANNEL=chromium`. The integration runner creates a random project with a separate PostgreSQL database, Redis, Mailpit and generated credentials. Temporary services are removed when the run ends.

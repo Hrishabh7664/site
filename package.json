@@ -1,0 +1,14 @@
+{
+  "name": "guild-tooling",
+  "private": true,
+  "scripts": {
+    "lint": "eslint \"apps/**/src/**/*.{ts,tsx,js,mjs}\" \"scripts/**/*.mjs\"",
+    "check:architecture": "node scripts/check-dependency-direction.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@typescript-eslint/parser": "^8.79.0",
+    "eslint": "^9.39.5",
+    "typescript": "^6.0.3"
+  }
+}
