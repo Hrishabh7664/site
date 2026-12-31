@@ -4,7 +4,6 @@ import { Activity, BookOpen, ChevronDown, ChevronRight, Gamepad2, Heart, Home, L
 import { useSectionTheme } from './theme/ThemeContext';
 import { useLobbyStore } from './services/lobbyStore';
 import { api, refreshSession, tokenKey } from './services/api';
-import GamingLobby from './components/gaming/GamingLobby';
 import AuthLanding from './components/AuthLanding';
 import ProfileSearch from './components/profile/ProfileSearch';
 import NotificationsPanel from './components/notifications/NotificationsPanel';
@@ -24,6 +23,7 @@ const ConfessionsPage=lazy(()=>import('./components/confessions/ConfessionsPage'
 const CollegeCornerPage=lazy(()=>import('./components/corner/CollegeCornerPage'));
 const DiscoveryPage=lazy(()=>import('./components/discovery/DiscoveryPage'));
 const TechHubPage=lazy(()=>import('./components/tech/TechHubPage'));
+const GamingLobby=lazy(()=>import('./components/gaming/GamingLobby'));
 
 const navItems: {key:SectionKey;path:string;icon:typeof Home;label:string}[] = [
  {key:'feed',path:'/feed',icon:Home,label:'Feed'}, {key:'communities',path:'/communities',icon:Users,label:'Communities'},

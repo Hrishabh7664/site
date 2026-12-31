@@ -1,0 +1,91 @@
+name: Guild release checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [api, game, arcade, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare browser runner
+        if: matrix.suite == 'browser'
+        run: |
+          npm ci --prefix apps/web
+          npm --prefix apps/web exec -- playwright install --with-deps chromium
+      - run: node scripts/run-compose-tests.mjs ${{ matrix.suite }}
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+      - name: Browser results
+        if: failure() && matrix.suite == 'browser'
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: apps/web/test-results
+          retention-days: 3
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Audit locked dependencies
+        run: |
+          for package in . apps/server apps/game-server apps/web apps/games/slither; do
+            npm --prefix "$package" audit --audit-level=high
+          done
+
+  production-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/smoke-production.mjs
+
+  image-audit:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: web, context: ., dockerfile: apps/web/Dockerfile, target: production }
+          - { name: api, context: apps/server, dockerfile: apps/server/Dockerfile, target: runtime }
+          - { name: game, context: apps/game-server, dockerfile: apps/game-server/Dockerfile, target: runtime }
+          - { name: gateway, context: infra/nginx, dockerfile: infra/nginx/Dockerfile, target: '' }
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        env:
+          IMAGE_NAME: ${{ matrix.name }}
+          CONTEXT: ${{ matrix.context }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          options=()
+          if [ -n "$TARGET" ]; then options+=(--target "$TARGET"); fi
+          docker build "${options[@]}" -f "$DOCKERFILE" -t "guild-$IMAGE_NAME:ci" "$CONTEXT"
+      - name: Scan production image
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: guild-${{ matrix.name }}:ci
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: '1'

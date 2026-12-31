@@ -30,16 +30,20 @@ test('campus highlights list real discussions and respect community privacy on d
     await page.addInitScript(token=>localStorage.setItem('campus_session_token',token),viewer.token);
     await page.goto('/feed');
     const campus=page.getByRole('complementary',{name:'Campus today'});
+    await expect(page.locator('.confession-feature')).toContainText(confession);
+    if (await campus.locator('details').evaluate(details => !(details as HTMLDetailsElement).open)) {
+      await campus.locator('summary').click();
+    }
     await expect(campus.getByText(title,{exact:true})).toBeVisible();
     await expect(campus.getByText(privateName,{exact:true})).toHaveCount(0);
     await expect(campus.getByText('Private group planning',{exact:true})).toHaveCount(0);
-    await expect(page.locator('.confession-feature')).toContainText(confession);
     await campus.getByRole('button',{name:'View trending discussions'}).click();
     await expect(page.getByRole('article').filter({hasText:title})).toBeVisible();
 
     const mobile=await phone.newPage();
     await mobile.addInitScript(token=>localStorage.setItem('campus_session_token',token),host.token);
     await mobile.goto('/feed');
+    await expect(mobile.locator('.confession-feature')).toContainText(confession);
     const personalCampus=mobile.getByRole('complementary',{name:'Campus today'});
     await personalCampus.locator('summary').tap();
     await expect(personalCampus.getByRole('link',{name:privateName})).toBeVisible();

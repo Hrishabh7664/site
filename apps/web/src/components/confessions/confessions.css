@@ -5,3 +5,19 @@
 .confessions-page .post-actions button:disabled,
 .confessions-page .discussion-thread button:disabled { opacity: .55; cursor: default; }
 .confessions-page dialog { background: var(--chrome); color: var(--ink); border: 1px solid var(--line); }
+.confession-preview {
+  display: block;
+  min-height: 168px;
+}
+
+.confession-preview > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.confession-preview-loading {
+  background: var(--chrome);
+  border-radius: 22px;
+}

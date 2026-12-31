@@ -16,8 +16,9 @@ test('notifications appear, persist, and can be read with preferences',async({pa
   await expect(bell).toHaveAttribute('aria-label','Notifications (1 unread)');await bell.click();
   await expect(page.getByText('You have a new friend request.')).toBeVisible();await page.getByRole('button',{name:'Preferences'}).click();
   await expect(page.getByLabel('friend request')).toBeChecked();await page.getByRole('button',{name:'Preferences'}).click();
-  await page.getByRole('button',{name:/You have a new friend request/}).click();await expect(page).toHaveURL(/\/profile\/me$/);
-  await expect(page.getByRole('heading',{name:/Friend requests/})).toBeVisible();
+  await page.getByRole('button',{name:/^You have a new friend request/}).click();
+  await expect(page).toHaveURL(new RegExp(`/profile/${a.user.id}$`));
+  await expect(page.getByRole('button',{name:'Accept request'})).toBeVisible();
   await expect(bell).toHaveAttribute('aria-label','Notifications');await page.reload();await bell.click();
   await expect(page.getByText('You have a new friend request.')).toBeVisible();await expect(page.locator('.notifications-list .read')).toHaveCount(1);
 });

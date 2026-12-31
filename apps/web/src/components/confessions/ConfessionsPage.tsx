@@ -5,9 +5,27 @@ import { ArrowDown, ArrowUp, MessageCircle, Plus } from 'lucide-react';
 import { confessionApi, type Confession, type ConfessionCategory, type ConfessionRank } from '../../services/confessionApi';
 import './confessions.css';
 import { postApi } from '../../services/postApi';
+import { Link } from '../../lib/router';
 
 const categories:ConfessionCategory[]=['campus','relationships','academics','gratitude','other'];
-export function TopConfession(){const [item,setItem]=useState<Confession|null>(null);useEffect(()=>{void confessionApi.top().then(result=>setItem(result.item)).catch(()=>{});},[]);if(!item)return null;return <a href="/confessions" className="confession-feature"><div className="eyebrow">TOP CONFESSION OF THE DAY</div><p>{item.body}</p><span className="anonymous-label">anonymous · {item.score} votes</span></a>;}
+export function TopConfession() {
+  const [item, setItem] = useState<Confession | null>();
+  useEffect(() => {
+    let active = true;
+    void confessionApi.top().then(
+      result => { if (active) setItem(result.item); },
+      () => { if (active) setItem(null); },
+    );
+    return () => { active = false; };
+  }, []);
+  if (item === null) return null;
+  if (!item) return <div className="confession-preview confession-preview-loading" aria-hidden="true"/>;
+  return <Link to="/confessions" className="confession-feature confession-preview">
+    <div className="eyebrow">TOP CONFESSION OF THE DAY</div>
+    <p>{item.body}</p>
+    <span className="anonymous-label">anonymous · {item.score} votes</span>
+  </Link>;
+}
 export default function ConfessionsPage(){
   const [items,setItems]=useState<Confession[]>([]),[top,setTop]=useState<Confession|null>(null),[rank,setRank]=useState<ConfessionRank>('trending'),[category,setCategory]=useState<ConfessionCategory|''>(''),[cursor,setCursor]=useState<string|null>(null),[body,setBody]=useState(''),[draftCategory,setDraftCategory]=useState<ConfessionCategory>('campus'),[open,setOpen]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function load(next?:string){setBusy(true);setError('');try{const page=await confessionApi.list(rank,category||undefined,next);setItems(old=>next?[...old,...page.items]:page.items);setCursor(page.nextCursor);}catch(cause){setError((cause as Error).message);}finally{setBusy(false);}}
