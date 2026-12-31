@@ -1,0 +1,153 @@
+name: guild-production
+
+x-app: &app
+  restart: unless-stopped
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  read_only: true
+  tmpfs: ["/tmp"]
+
+x-server-build: &server-build
+  context: ./apps/server
+  target: runtime
+
+x-game: &game
+  <<: *app
+  build:
+    context: ./apps/game-server
+    target: runtime
+  depends_on:
+    server:
+      condition: service_healthy
+  stop_grace_period: 40s
+  mem_limit: 768m
+  cpus: 1.5
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://127.0.0.1:3100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+
+x-game-env: &game-env
+  NODE_ENV: production
+  REDIS_URL: ${REDIS_URL:?Set the managed Redis URL}
+  BACKEND_INTERNAL_URL: http://server:3000
+  PUBLIC_URL: ${PUBLIC_URL:?Set the HTTPS origin}
+  GAME_INTERNAL_SECRET: ${GAME_INTERNAL_SECRET:?Set the internal game secret}
+  GAME_ROOM_CAPACITY: ${GAME_ROOM_CAPACITY:-3}
+
+x-server-env: &server-env
+  NODE_ENV: production
+  DATABASE_URL: ${DATABASE_URL:?Set the managed PostgreSQL URL}
+  REDIS_URL: ${REDIS_URL:?Set the managed Redis URL}
+  PUBLIC_URL: ${PUBLIC_URL:?Set the HTTPS origin}
+  COLLEGE_EMAIL_DOMAINS: ${COLLEGE_EMAIL_DOMAINS:?Set the allowed college domains}
+  JWT_SECRET: ${JWT_SECRET:?Set the JWT secret}
+  AUTH_CHALLENGE_SECRET: ${AUTH_CHALLENGE_SECRET:?Set the challenge secret}
+  GAME_INTERNAL_SECRET: ${GAME_INTERNAL_SECRET:?Set the internal game secret}
+  EMAIL_PROVIDER: smtp
+  SMTP_HOST: ${SMTP_HOST:?Set the SMTP host}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:?Set the SMTP username}
+  SMTP_PASS: ${SMTP_PASS:?Set the SMTP credential}
+  SMTP_FROM: ${SMTP_FROM:?Set the sender address}
+  MEDIA_STORAGE_DIR: /app/uploads
+  MEDIA_STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:-local}
+  GCS_BUCKET: ${GCS_BUCKET:-}
+  GAME_PUBLIC_SERVER_IDS: local-1,local-2
+  ADMIN_WEB_HEALTH_URL: http://web:8080/
+  ADMIN_GATEWAY_HEALTH_URL: http://gateway:8080/
+  ADMIN_GAME_HEALTH_URL: http://game-server:3100/health
+
+services:
+  gateway:
+    <<: *app
+    build: ./infra/nginx
+    ports: ["127.0.0.1:${GUILD_GATEWAY_PORT:-8080}:8080"]
+    depends_on:
+      web:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+      game-server:
+        condition: service_healthy
+      game-server-2:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    <<: *app
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      target: production
+    mem_limit: 128m
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  server:
+    <<: *app
+    build: *server-build
+    environment: *server-env
+    volumes: ["media-data:/app/uploads"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    mem_limit: 768m
+    cpus: 1.5
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 6s
+      retries: 5
+
+  migrate:
+    <<: *app
+    build: *server-build
+    restart: "no"
+    command: ["node", "dist/db/migrate.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${MIGRATION_DATABASE_URL:-${DATABASE_URL:?Set the managed PostgreSQL URL}}
+      REDIS_URL: ${REDIS_URL:?Set the managed Redis URL}
+    mem_limit: 256m
+    cpus: 0.5
+
+  admin-bootstrap:
+    <<: *app
+    profiles: [tools]
+    build: *server-build
+    restart: "no"
+    command: ["node", "dist/scripts/bootstrapAdmin.js"]
+    environment: *server-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  game-server:
+    <<: *game
+    environment:
+      <<: *game-env
+      GAME_SERVER_ID: local-1
+
+  game-server-2:
+    <<: *game
+    environment:
+      <<: *game-env
+      GAME_SERVER_ID: local-2
+
+volumes:
+  media-data:

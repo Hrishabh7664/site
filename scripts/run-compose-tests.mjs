@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const [suite, ...args] = process.argv.slice(2);
-if (!['api', 'browser', 'game', 'arcade'].includes(suite) || (['game', 'arcade'].includes(suite) && args.length)) {
-  console.error('Usage: node scripts/run-compose-tests.mjs api|browser|game|arcade [test selectors]');
+if (!['api', 'browser', 'game', 'arcade', 'load'].includes(suite) || (['game', 'arcade', 'load'].includes(suite) && args.length)) {
+  console.error('Usage: node scripts/run-compose-tests.mjs api|browser|game|arcade|load [test selectors]');
   process.exit(2);
 }
 
@@ -122,7 +122,23 @@ try {
   delete env.GUILD_TEST_ADMIN_PASSWORD;
   if (suite === 'game') {
     await start();
-    await docker(['run', '--rm', '--no-deps', '-T', '-e', 'TEST_NETWORK=1', 'game-server', 'npm', 'test']);
+    await docker(['run', '--build', '--rm', '--no-deps', '-T', 'test-game']);
+  } else if (suite === 'load') {
+    await start();
+    await docker(['build', 'test-game']);
+    for (const game of ['slither', 'paperio']) {
+      for (const rooms of ['1', '5', '10', '20']) {
+        checkInterrupted();
+        try {
+          await docker(['run', '--rm', '--no-deps', '-T', '-e', `LOAD_GAME=${game}`,
+            '-e', `LOAD_ROOMS=${rooms}`, '-e', 'LOAD_DURATION_MS=12000', '-e',
+            'LOAD_API_BASE=http://gateway', 'test-game', 'node', 'tests/load.mjs']);
+        } catch (error) {
+          console.error(`${game} ${rooms} rooms: ${error.message}`);
+          process.exitCode = 1;
+        }
+      }
+    }
   } else if (suite === 'arcade') {
     await start();
     await runTestApi(['-e', 'TEST_ARCADE_LIVE=1', '-e', 'TEST_CHESS_TIMEOUT=1',

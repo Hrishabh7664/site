@@ -1,5 +1,6 @@
 import Fastify, { type FastifyRequest } from "fastify";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 import cookie from "@fastify/cookie";
@@ -9,7 +10,7 @@ import { adminRoutes,setAdminIO } from './adminRoutes.js';
 import {adminOperations} from './adminOperations.js';
 import {setting} from './platformPolicy.js';
 import {campusHighlightRoutes} from './campusHighlights.js';
-import { jwtSecret } from "./config.js";
+import { gameInternalSecret, jwtSecret, publicOrigin } from "./config.js";
 import { profileRoutes } from "./profile.js";
 import { communityRoutes } from "./community.js";
 import { postRoutes } from "./posts.js";
@@ -33,13 +34,46 @@ import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
 import { allowsRoomMap,availableGames,createRoom, expireEmptyWaitingRooms, getRoom, joinRoom, leaveRoom, leaveCurrent, listRooms, presenceSnapshot, quickMatch, reconcileWaitingPlayer, recoverWaitingRoomDeadlines, setIO, setReady, startRoom, summary, gameList, type PlayerSummary } from "./services/roomService.js";
 
-// The only public ingress is one Nginx hop; use the client IP it appends for auth limits.
-const app=Fastify({logger:true,trustProxy:(_address,hop)=>hop===0});
+// Nginx is the sole ingress and overwrites the forwarded client IP.
+const app = Fastify({
+  logger: true,
+  disableRequestLogging: true,
+  requestIdHeader: false,
+  genReqId: () => randomUUID(),
+  trustProxy: (_address, hop) => hop === 0,
+});
 const port=Number(process.env.PORT??3000); const secret=jwtSecret;
-await app.register(cors,{origin:true,credentials:true}); await app.register(cookie); await app.register(jwt,{secret,sign:{expiresIn:"15m"}});
+await app.register(cors, { origin: publicOrigin ?? true, credentials: true });
+await app.register(cookie);
+await app.register(jwt,{secret,sign:{expiresIn:"15m"}});
+const eventLoop = monitorEventLoopDelay({ resolution: 20 });
+eventLoop.enable();
+const requestMetrics = new Map<string, { count: number; durationMs: number; over250ms: number; over1000ms: number }>();
+app.addHook("onRequest", async (request, reply) => {
+  reply.header("x-request-id", request.id);
+  if (publicOrigin && !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
+      (request.headers["sec-fetch-site"] === "cross-site" ||
+        (request.headers.origin && request.headers.origin !== publicOrigin))) {
+    return reply.code(403).send({ error: { code: "FORBIDDEN_ORIGIN", message: "Request origin is not allowed." } });
+  }
+});
+app.addHook("onResponse", async (request, reply) => {
+  const route = request.routeOptions.url ?? "unmatched";
+  const method = request.routeOptions.method ?? "unknown";
+  const status = reply.statusCode;
+  const durationMs = reply.elapsedTime;
+  const key = `${method} ${route} ${Math.floor(status / 100)}xx`;
+  const metric = requestMetrics.get(key) ?? { count: 0, durationMs: 0, over250ms: 0, over1000ms: 0 };
+  metric.count++;
+  metric.durationMs += durationMs;
+  if (durationMs > 250) metric.over250ms++;
+  if (durationMs > 1_000) metric.over1000ms++;
+  requestMetrics.set(key, metric);
+  request.log.info({ method, route, status, durationMs }, "request completed");
+});
 app.addHook('preHandler',async(request,reply)=>{
   const path=request.url.split('?')[0]??'';
-  if(path.startsWith('/api/admin/')||path==='/api/health'||path.startsWith('/api/internal/'))return;
+  if(path.startsWith('/api/admin/')||path==='/api/health'||path==='/api/health/live'||path.startsWith('/api/internal/'))return;
   if(await setting('maintenance_mode'))return reply.code(503).send({error:{code:'MAINTENANCE_MODE'}});
   if(request.method!=='POST'&&request.method!=='PUT'&&request.method!=='PATCH')return;
   if(path==='/api/auth/register'&&!(await setting('registration_open')))return reply.code(503).send({error:{code:'REGISTRATION_CLOSED'}});
@@ -52,7 +86,14 @@ app.addHook('preHandler',async(request,reply)=>{
   if(path==='/api/communities'&&!(await setting('community_creation_enabled')))return reply.code(403).send({error:{code:'COMMUNITY_CREATION_DISABLED'}});
 });
 authRoutes(app); adminAuthRoutes(app); await app.register(adminRoutes,{prefix:'/api/admin'});await app.register(adminOperations,{prefix:'/api/admin'}); profileRoutes(app); communityRoutes(app); postRoutes(app); mediaRoutes(app); socialGraphRoutes(app); messagingRoutes(app); confessionRoutes(app); collegeCornerRoutes(app); discoveryRoutes(app); techHubRoutes(app); notificationRoutes(app);
-const io=new Server(app.server,{cors:{origin:true}}); setIO(io);setMessagingIO(io);setNotificationIO(io);setAdminIO(io);setBracketIO(io);
+const io = new Server(app.server, {
+  cors: { origin: publicOrigin ?? true },
+  allowRequest: (request, callback) => {
+    const origin = request.headers.origin;
+    callback(null, !publicOrigin || !origin || origin === publicOrigin);
+  },
+});
+setIO(io);setMessagingIO(io);setNotificationIO(io);setAdminIO(io);setBracketIO(io);
 declare module "fastify" { interface FastifyRequest { player: PlayerSummary } }
 app.decorateRequest("player", null as unknown as PlayerSummary);
 type AuthRequest=FastifyRequest;
@@ -60,7 +101,15 @@ app.decorate("authenticate",async(req:AuthRequest,reply:any)=>{const account=awa
 const auth={preHandler:(app as any).authenticate};
 function failure(error:unknown,reply:any){const m=error instanceof Error?error.message:"INTERNAL_ERROR"; const map:Record<string,[number,string]>={ROOM_NOT_FOUND:[404,"Room not found or expired."],ROOM_STARTED:[409,"That room has already started."],ROOM_PRIVATE:[403,"Use the exact room code to join this private room."],ROOM_FULL:[409,"That room is full."],HOST_ONLY:[403,"Only the host can start the match."],NOT_IN_ROOM:[403,"You are not in this room."],HOST_ALWAYS_READY:[400,"The host is ready automatically."],PLAYERS_NOT_READY:[409,"Wait for every player to ready up."],GAME_UNAVAILABLE:[404,"That game is not available yet."],GAME_SERVER_UNAVAILABLE:[503,"No game server has room for this match."],USER_IN_OTHER_ROOM:[409,"Leave your current room before joining another."],INVALID_INPUT:[400,"Check the supplied values."],CODE_GENERATION_FAILED:[500,"Could not create a room code."]}; const [status,message]=map[m]??[500,"Something went wrong."]; return reply.code(status).send({error:{code:m,message}}); }
 const createSchema=z.object({gameId:z.string(),map:z.string().min(1).max(40),mode:z.string().min(1).max(24),visibility:z.enum(["public","private"]),maxPlayers:z.number().int().min(1).max(40)});
-app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.ping();r=true;}catch{} try{await pool.query("SELECT 1");d=true;}catch{} return reply.code(r&&d?200:503).send({ok:r&&d,redis:r,db:d});});
+app.get("/api/health/live", async () => ({ ok: true }));
+app.get("/api/health", async (_request, reply) => {
+  const [redisUp, dbUp] = await Promise.all([
+    redis.ping().then(() => true, () => false),
+    pool.query("SELECT 1").then(() => true, () => false),
+  ]);
+  const ok = redisUp && dbUp;
+  return reply.code(ok ? 200 : 503).send({ ok, redis: redisUp, db: dbUp });
+});
 app.get("/api/games",async()=>availableGames());
 gamingRankingRoutes(app);
 academicRoutes(app);
@@ -76,7 +125,22 @@ app.get('/api/chess/current',auth,async(req:AuthRequest)=>{
   return {handoff:handoff?.players.some((player:PlayerSummary)=>player.id===req.player.id)?handoff:null};
 });
 app.get('/api/presence',auth,async()=>presenceSnapshot());
-function validGameSecret(value:unknown){const expected=process.env.GAME_INTERNAL_SECRET??"";if(typeof value!=="string"||expected.length<32)return false;const supplied=Buffer.from(value),secret=Buffer.from(expected);return supplied.length===secret.length&&timingSafeEqual(supplied,secret);}
+function validGameSecret(value:unknown){if(typeof value!=="string"||gameInternalSecret.length<32)return false;const supplied=Buffer.from(value),secret=Buffer.from(gameInternalSecret);return supplied.length===secret.length&&timingSafeEqual(supplied,secret);}
+app.get("/api/internal/metrics", async (request, reply) => {
+  if (!validGameSecret(request.headers["x-game-internal-secret"])) {
+    return reply.code(403).send({ error: { code: "FORBIDDEN" } });
+  }
+  reply.header("cache-control", "no-store");
+  return {
+    uptimeSeconds: process.uptime(),
+    rssBytes: process.memoryUsage().rss,
+    eventLoopLagP99Ms: eventLoop.percentile(99) / 1e6,
+    eventLoopUtilization: performance.eventLoopUtilization().utilization,
+    sockets: io.engine.clientsCount,
+    pool: { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount },
+    requests: Object.fromEntries(requestMetrics),
+  };
+});
 app.post("/api/internal/game/admit",async(req,reply)=>{
   if(!validGameSecret(req.headers["x-game-internal-secret"]))return reply.code(403).send({error:{code:"FORBIDDEN"}});
   const body=z.object({sessionId:z.string().uuid()}).safeParse(req.body);if(!body.success)return reply.code(400).send({error:{code:"INVALID_INPUT"}});
@@ -153,7 +217,17 @@ app.post("/api/rooms/:code/ready",auth,async(req:AuthRequest,reply)=>{try{return
 app.post("/api/rooms/:code/start",auth,async(req:AuthRequest,reply)=>{try{return await startRoom((req.params as any).code,req.player.id);}catch(e){return e instanceof BracketError?reply.code(e.status).send({error:{code:e.code}}):failure(e,reply);}});
 app.post("/api/matchmaking/quick",auth,async(req:AuthRequest,reply)=>{const p=z.object({gameId:z.string(),mode:z.enum(["blitz","rapid"]).optional()}).safeParse(req.body);if(!p.success)return failure(new Error("INVALID_INPUT"),reply);try{const out=await quickMatch(req.player,p.data.gameId,p.data.mode);if(out.joined.players.length===1)io.emit("room:created",{room:out.room});return out;}catch(e){return failure(e,reply);}});
 app.post("/api/session/result",auth,async(_req,reply)=>reply.code(403).send({error:{code:"SERVER_ONLY",message:"Match results are recorded by the game server."}}));
-app.setErrorHandler((error,_req,reply)=>{app.log.error(error);const issue=error as {statusCode?:number;message?:string};const status=issue.statusCode&&issue.statusCode>=400&&issue.statusCode<500?issue.statusCode:500;reply.code(status).send({error:{code:status===500?"INTERNAL_ERROR":"INVALID_REQUEST",message:status===500?"Something went wrong.":issue.message}});});
+app.setErrorHandler((error, request, reply) => {
+  const issue = error as { statusCode?: number };
+  const status = issue.statusCode && issue.statusCode >= 400 && issue.statusCode < 500 ? issue.statusCode : 500;
+  if (status === 500) request.log.error({ route: request.routeOptions.url }, "request failed");
+  return reply.code(status).send({
+    error: {
+      code: status === 500 ? "INTERNAL_ERROR" : "INVALID_REQUEST",
+      message: status === 500 ? "Something went wrong." : "Check the supplied request.",
+    },
+  });
+});
 
 await redis.del('presence:users','presence:arcade');
 await recoverWaitingRoomDeadlines();
@@ -237,5 +311,23 @@ cleanupTimer.unref();app.addHook('onClose',async()=>clearInterval(cleanupTimer))
 const matchCleanupTimer=setInterval(()=>{void interruptFailedMatches().catch(()=>app.log.error("Match failure cleanup failed"));},15000);matchCleanupTimer.unref();app.addHook("onClose",async()=>clearInterval(matchCleanupTimer));
 const tournamentTimer=setInterval(()=>{void reviewTournamentDeadlines().catch(()=>app.log.error('Tournament deadline review failed'));},30000);
 tournamentTimer.unref();app.addHook('onClose',async()=>clearInterval(tournamentTimer));
+pool.on("error", () => app.log.warn("Idle PostgreSQL connection failed"));
+redis.on("error", () => app.log.warn("Redis connection failed"));
+let stopping = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    if (stopping) return;
+    stopping = true;
+    io.disconnectSockets(true);
+    eventLoop.disable();
+    void app.close().then(() => {
+      redis.disconnect();
+      return pool.end();
+    }).catch(() => {
+      app.log.error("Shutdown failed");
+      process.exitCode = 1;
+    });
+  });
+}
 await app.listen({port,host:"0.0.0.0"});
 void drainMediaCleanup().catch(()=>app.log.error('Media cleanup scheduling failed'));

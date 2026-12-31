@@ -2,6 +2,8 @@ node_modules/
 dist/
 .env
 .env.admin
+.env.*
+!.env.example
 *.log
 *.tsbuildinfo
 backups/

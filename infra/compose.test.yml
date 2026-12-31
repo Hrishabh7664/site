@@ -102,3 +102,11 @@ services:
       TEST_COLLEGE_DOMAIN: tsdcem.ac.in
       TEST_GUILD_MASTER_PASSWORD: ${GUILD_TEST_ADMIN_PASSWORD:?Run scripts/run-compose-tests.mjs}
       TEST_EMPTY_ROOMS: "1"
+  test-game:
+    profiles: [tests]
+    build:
+      context: ./apps/game-server
+      target: test
+    environment:
+      REDIS_URL: redis://redis:6379
+      TEST_NETWORK: "1"

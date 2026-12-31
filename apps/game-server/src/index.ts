@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { Redis } from "ioredis";
 import { Server } from "socket.io";
 import { RoomRuntime, type Factory, type RoomEnd } from "./runtime.js";
@@ -18,6 +18,21 @@ const capacity=Number(process.env.GAME_ROOM_CAPACITY??3);
 const backend=process.env.BACKEND_INTERNAL_URL??"http://server:3000";
 const secret=process.env.GAME_INTERNAL_SECRET;
 if(!secret||secret.length<32)throw new Error("GAME_INTERNAL_SECRET must contain at least 32 characters");
+const production = process.env.NODE_ENV === "production";
+const publicUrl = URL.parse(process.env.PUBLIC_URL ?? "");
+if (production && (!publicUrl || publicUrl.protocol !== "https:" || publicUrl.username ||
+    publicUrl.password || publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash ||
+    !process.env.REDIS_URL || !process.env.BACKEND_INTERNAL_URL ||
+    /^(development|local[-_]|change[-_]?me)/i.test(secret))) {
+  throw new Error("Production game servers require an HTTPS PUBLIC_URL, managed service URLs and a production secret");
+}
+const secretBytes = Buffer.from(secret);
+function metricsAllowed(value: string | string[] | undefined) {
+  if (!production) return true;
+  if (typeof value !== "string") return false;
+  const supplied = Buffer.from(value);
+  return supplied.length === secretBytes.length && timingSafeEqual(supplied, secretBytes);
+}
 if(!Number.isInteger(capacity)||capacity<1)throw new Error("GAME_ROOM_CAPACITY must be positive");
 if(!/^[a-z0-9-]{1,30}$/.test(id))throw new Error("GAME_SERVER_ID must be a short URL-safe identifier");
 const redis=new Redis(process.env.REDIS_URL??"redis://redis:6379");
@@ -36,8 +51,10 @@ async function deliverResult(pending:PendingResult){
   }catch{return false;}
 }
 const http=createServer((req,res)=>{if(req.url==="/health"){res.writeHead(redis.status==="ready"?200:503,{"content-type":"application/json"});res.end(JSON.stringify({ok:redis.status==="ready",id,rooms:rooms.size,capacity,draining}));return;}
-  if(req.url==="/metrics"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({id,rooms:rooms.size,rssBytes:process.memoryUsage().rss,cpuMicroseconds:process.cpuUsage(),eventLoopLagP99Ms:loopDelay.percentile(99)/1e6,eventLoopUtilization:performance.eventLoopUtilization().utilization,roomMetrics:[...rooms].map(([sessionId,room])=>({sessionId,players:room.connected.size,...room.metrics,tickP95Ms:room.tickP95()}))}));return;}res.writeHead(404);res.end();});
-const io=new Server(http,{path:socketPath,transports:["websocket"],maxHttpBufferSize:2048,pingInterval:15000,pingTimeout:10000});
+  if(req.url==="/metrics"){if(!metricsAllowed(req.headers["x-game-internal-secret"])){res.writeHead(403);res.end();return;}res.writeHead(200,{"content-type":"application/json","cache-control":"no-store"});res.end(JSON.stringify({id,rooms:rooms.size,rssBytes:process.memoryUsage().rss,cpuMicroseconds:process.cpuUsage(),eventLoopLagP99Ms:loopDelay.percentile(99)/1e6,eventLoopUtilization:performance.eventLoopUtilization().utilization,roomMetrics:[...rooms].map(([sessionId,room])=>({sessionId,players:room.connected.size,...room.metrics,tickP95Ms:room.tickP95()}))}));return;}res.writeHead(404);res.end();});
+const io=new Server(http,{path:socketPath,transports:["websocket"],maxHttpBufferSize:2048,pingInterval:15000,pingTimeout:10000,
+  allowRequest: (request, callback) => callback(null, !production || !request.headers.origin || request.headers.origin === publicUrl?.origin),
+});
 revocations.on('message',(channel,value)=>{
   if(channel==='guild:account-deleted'){io.in(`user:${value}`).disconnectSockets(true);return;}
   try{
