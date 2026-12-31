@@ -13,6 +13,7 @@ import {reputationAdminRoutes} from './reputation.js';
 import {insertTechItem,techItemInput} from './techHub.js';
 import {mailer} from './services/mailer.js';
 import {notify} from './notifications.js';
+import {deletableCommunity} from './services/permanentDeletion.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
 const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
@@ -106,7 +107,8 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
       await updateGamingRankings(client,{replayChess:match.rows[0].game_id==='chess'&&match.rows[0].status==='completed'});
       await audit(client,actor(request),body.data.excluded?'leaderboard_exclude':'leaderboard_restore','match',id.data,body.data.reason);return true;});return done?{ok:true}:fail(reply,404,'MATCH_NOT_FOUND');
   });
-  app.get('/communities',async()=>{const found=await pool.query(`SELECT c.id,c.slug,c.name,c.description,c.type,c.visibility,c.rules,c.archived_at AS "archivedAt",count(m.id)::int AS members
+  app.get('/communities',async()=>{const found=await pool.query(`SELECT c.id,c.slug,c.name,c.description,c.type,c.visibility,c.rules,c.archived_at AS "archivedAt",count(m.id)::int AS members,
+    (${deletableCommunity}) AS "canPermanentlyDelete"
     FROM communities c LEFT JOIN community_memberships m ON m.community_id=c.id GROUP BY c.id ORDER BY c.type,c.name LIMIT 200`);return {items:found.rows};});
   app.post('/communities',async(request,reply)=>{
     const body=z.object({slug:z.string().regex(/^[a-z0-9-]{3,80}$/),name:z.string().trim().min(3).max(120),description:z.string().max(1000).default(''),type:z.enum(['custom','interest','technical']),visibility:z.enum(['public','private']).default('public'),rules:z.string().max(5000).default(''),reason}).strict().safeParse(request.body);if(!body.success)return fail(reply,400,'INVALID_INPUT');

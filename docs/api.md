@@ -16,6 +16,7 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | Discovery | `GET/PUT /discovery/me`, `GET /discovery/recommendations`, `GET /discovery/groups` |
 | Tech Club | `GET/POST /tech-hub`, `GET/PATCH/DELETE /tech-hub/:id`, `GET /tech-hub/member-chat`, `POST /admin/tech-club/publications`, `POST /admin/communities/:id/tech-membership`. See [Tech Club permissions](tech-club-permissions.md). |
 | Moderation appeals | `POST /auth/appeals/request` sends a mailbox challenge for eligible restrictions. `POST /auth/appeals` consumes the code and files one appeal per restriction. Guild Master reviews with `GET /admin/appeals` and `POST /admin/appeals/:id/decision`. |
+| Community deletion | Guild Master can call `DELETE /admin/communities/:id` with a deletion reason and `confirm: "DELETE"`. Custom, interest, and optional technical communities can be removed with their discussions, memberships, and attachments. Campus-wide, academic communities, and Tech Club are protected. |
 | Campus highlights | `GET /campus/highlights` returns the Guild Master announcement and up to three communities by eligible posts during the past week. The feed also uses the existing confession, trending post, ranking and discovery endpoints, `GET /tournaments?upcoming=true` and `GET /tech-hub?sort=upcoming`. |
 | Notifications | `GET /notifications`, `/notifications/unread-count`, `/notifications/preferences`; `POST /notifications/:id/read`, `/notifications/read-all`; `PUT /notifications/preferences` |
 

@@ -6,7 +6,7 @@ import {pool,redis} from './db/clients.js';
 import {guildMaster} from './adminSecurity.js';
 import {presenceSnapshot} from './services/roomService.js';
 import {settingKeys,validSetting} from './platformPolicy.js';
-import {deleteAccount,deleteContent,deletionReasons} from './services/permanentDeletion.js';
+import {deleteAccount,deleteCommunity,deleteContent,deletionReasons} from './services/permanentDeletion.js';
 import {drainMediaCleanup} from './services/mediaCleanup.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
@@ -49,6 +49,20 @@ export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
       return true;
     });
     if(!deleted)return fail(reply,404,'CONTENT_NOT_FOUND');
+    void drainMediaCleanup().catch(()=>request.log.warn('Media cleanup will retry'));
+    return {ok:true};
+  });
+  app.delete('/communities/:id',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id);
+    const body=permanent.safeParse(request.body);
+    if(!id.success||!body.success)return fail(reply,400,'DELETION_CONFIRMATION_REQUIRED');
+    const result=await transaction(async client=>{
+      const status=await deleteCommunity(client,id.data);
+      if(status==='deleted')await audit(client,adminId(request),'permanent_deletion','community',id.data,body.data.reason);
+      return status;
+    });
+    if(result==='missing')return fail(reply,404,'COMMUNITY_NOT_FOUND');
+    if(result==='protected')return fail(reply,409,'PROTECTED_COMMUNITY');
     void drainMediaCleanup().catch(()=>request.log.warn('Media cleanup will retry'));
     return {ok:true};
   });

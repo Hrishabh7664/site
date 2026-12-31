@@ -197,6 +197,43 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
   expect(createdCommunity.status()).toBe(201);
   const communityId = (await createdCommunity.json()).id;
   expect((await request.patch(`/api/admin/communities/${communityId}`,{headers,data:{description:'Edited fixture',reason}})).status()).toBe(200);
+  const slug=`stabilize-${suffix}`;
+  const deletePath=`/api/admin/communities/${communityId}`;
+  const deletion={reason:'other_moderation',confirm:'DELETE'};
+  expect((await request.delete(deletePath,{headers:memberHeaders,data:deletion})).status()).toBe(403);
+  expect((await request.delete(deletePath,{headers,data:{...deletion,confirm:'ARCHIVE'}})).status()).toBe(400);
+  for(const protectedSlug of ['campus','branch-it','tech-hub']){
+    const community=(await (await request.get('/api/admin/communities',{headers})).json()).items.find((item:{slug:string})=>item.slug===protectedSlug);
+    expect(community.canPermanentlyDelete).toBe(false);
+    expect((await request.delete(`/api/admin/communities/${community.id}`,{headers,data:deletion})).status()).toBe(409);
+  }
+  expect((await request.post(`/api/communities/${slug}/join`,{headers:memberHeaders,data:{}})).status()).toBe(201);
+  const communityFile=await request.post('/api/media',{headers:{...memberHeaders,'Content-Type':'application/octet-stream'},data:Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF')});
+  expect(communityFile.status()).toBe(201);
+  const communityAsset=(await communityFile.json()).id;
+  const communityPost=await request.post('/api/posts',{headers:memberHeaders,data:{body:'Disposable community discussion',communitySlug:slug,attachmentIds:[communityAsset]}});
+  expect(communityPost.status()).toBe(201);
+  const communityPostId=(await communityPost.json()).id;
+  expect((await request.post(`/api/posts/${communityPostId}/comments`,{headers:memberHeaders,data:{body:'A disposable reply'}})).status()).toBe(201);
+  if((page.viewportSize()?.width??1280)<800)await page.getByRole('button',{name:'Open menu'}).click();
+  await page.getByRole('button',{name:'Communities',exact:true}).click();
+  const communityRow=page.getByRole('row').filter({hasText:slug});
+  await communityRow.getByRole('button',{name:'Delete permanently'}).click();
+  const deleteDialog=page.getByRole('dialog',{name:'Permanently delete community'});
+  await expect(deleteDialog.getByText(/posts, comments, attachments and memberships/)).toBeVisible();
+  await deleteDialog.getByLabel('Deletion reason').selectOption('other_moderation');
+  await deleteDialog.getByLabel('Type DELETE to confirm').fill('DELETE');
+  const removed=page.waitForResponse(response=>response.request().method()==='DELETE'&&new URL(response.url()).pathname===deletePath);
+  await deleteDialog.getByRole('button',{name:'Confirm action'}).click();
+  expect((await removed).status()).toBe(200);
+  await expect(communityRow).toHaveCount(0);
+  expect((await request.get(`/api/communities/${slug}`,{headers:memberHeaders})).status()).toBe(404);
+  expect((await request.get(`/api/posts/${communityPostId}/comments`,{headers:memberHeaders})).status()).toBe(404);
+  expect((await request.get(`/api/media/${communityAsset}`,{headers:memberHeaders})).status()).toBe(404);
+  expect((await request.get(`/api/tech-hub/${postId}`,{headers:memberHeaders})).status()).toBe(200);
+  expect((await (await request.get('/api/admin/audit',{headers})).json()).items).toContainEqual(
+    expect.objectContaining({action:'permanent_deletion',targetType:'community',targetId:communityId})
+  );
   const report = await request.post('/api/communities/tech-hub/report',{headers:headHeaders,data:{reason}});
   expect(report.status()).toBe(202);
   const reportable = await request.post('/api/posts',{headers:headHeaders,data:{body:`Report fixture ${suffix}`}});

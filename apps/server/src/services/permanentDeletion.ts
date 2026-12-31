@@ -4,6 +4,7 @@ import { enqueueMediaDeletion } from './mediaCleanup.js';
 import { lockGamingRankings, updateGamingRankings } from '../gamingRankings.js';
 
 export const deletionReasons = ['privacy_request','policy_violation','duplicate','erroneous_upload','other_moderation'] as const;
+export const deletableCommunity = "type IN ('custom','interest','technical') AND slug <> 'tech-hub'";
 
 async function removeMedia(client: PoolClient, ids: string[]) {
   if (!ids.length) return;
@@ -58,6 +59,20 @@ export async function deleteContent(client: PoolClient, type: DeletableContent, 
   if (type === 'comment') await removeComments(client,[id]);
   if (type === 'attachment') await removeMedia(client,[id]);
   return true;
+}
+
+export async function deleteCommunity(client: PoolClient, id: string) {
+  const found = await client.query(
+    `SELECT (${deletableCommunity}) AS deletable FROM communities WHERE id=$1 FOR UPDATE`,
+    [id]
+  );
+  if (!found.rowCount) return 'missing';
+  if (!found.rows[0].deletable) return 'protected';
+
+  const posts = await client.query('SELECT id FROM posts WHERE community_id=$1 ORDER BY id FOR UPDATE', [id]);
+  await removePosts(client, posts.rows.map(row=>row.id));
+  await client.query('DELETE FROM communities WHERE id=$1', [id]);
+  return 'deleted';
 }
 
 export async function deleteAccount(client: PoolClient, id: string) {
