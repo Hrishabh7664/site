@@ -30,7 +30,7 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
   const headers = {Authorization:`Bearer ${(await authenticated.json()).token}`};
   await expect(page.getByRole('heading',{name:'Overview'})).toBeVisible();
   for (const [label,endpoint] of [
-    ['Students','users'],['Reports','reports'],['Communities','communities'],['Games','games'],
+    ['Students','users'],['Reports','reports'],['Appeals','appeals'],['Communities','communities'],['Games','games'],
     ['Rooms','rooms'],['Matches & rankings','matches'],['Tournaments','tournaments'],['Academic records','academic'],
     ['Platform settings','settings'],['Audit log','audit'],['Overview','overview']
   ]) {
@@ -202,4 +202,49 @@ test('Guild Master signs in and loads each dashboard section against PostgreSQL'
   expect((await request.patch('/api/admin/settings/announcement',{headers,data:{value:'',reason}})).status()).toBe(200);
   const audit = await request.get('/api/admin/audit',{headers});
   expect((await audit.json()).items).toContainEqual(expect.objectContaining({action:'tournament_update',targetId:tournamentId}));
+  const restriction=`/api/admin/users/${member.user.id}/action`;
+  const suspend={action:'suspend',hours:1,confirm:'SUSPEND',reason};
+  expect((await request.post(restriction,{headers,data:suspend})).status()).toBe(200);
+  expect((await request.get('/api/tech-hub',{headers:memberHeaders})).status()).toBe(401);
+  expect((await request.get('/api/admin/appeals',{headers:headHeaders})).status()).toBe(403);
+  const phoneAppeal=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const statement='I would like Guild Master to review the account restriction.';
+  let appealId:string;
+  try{
+    const mobile=await phoneAppeal.newPage();
+    await mobile.goto('/');
+    await mobile.getByLabel('College email').fill(student);
+    await mobile.getByLabel('Password',{exact:true}).fill(`Fixture-${suffix}-Password`);
+    await mobile.getByRole('button',{name:'Log in',exact:true}).last().tap();
+    const send=mobile.waitForResponse(r=>new URL(r.url()).pathname==='/api/auth/appeals/request');
+    await mobile.getByRole('button',{name:'Send appeal code'}).tap();
+    expect((await send).status()).toBe(200);
+    const email=await request.get(`${mailbox}/view/latest.txt?query=${encodeURIComponent(`to:${student}`)}`);
+    const content=await email.text();
+    expect(content.includes('moderation appeal')).toBe(true);
+    const appealCode=content.match(/\b\d{6}\b/)?.[0];
+    expect(Boolean(appealCode)).toBe(true);
+    await mobile.getByLabel('Six-digit code').fill(appealCode!);
+    await mobile.getByLabel('Why should Guild Master reconsider the restriction?').fill(statement);
+    const submission=mobile.waitForResponse(r=>new URL(r.url()).pathname==='/api/auth/appeals');
+    await mobile.getByRole('button',{name:'Submit appeal'}).tap();
+    const submitted=await submission;
+    expect(submitted.status()).toBe(201);
+    appealId=(await submitted.json()).id;
+    await expect(mobile.getByText('Appeal submitted.',{exact:false})).toBeVisible();
+    const replay=await request.post('/api/auth/appeals',{data:{email:student,code:appealCode,statement}});
+    expect(replay.status()).toBe(400);
+  }finally{await phoneAppeal.close();}
+  const decisionPath=`/api/admin/appeals/${appealId!}/decision`;
+  const decision={decision:'lifted',confirm:'DECIDE',reason};
+  expect((await request.post(decisionPath,{headers:headHeaders,data:decision})).status()).toBe(403);
+  if((page.viewportSize()?.width??1280)<800)await page.getByRole('button',{name:'Open menu'}).click();
+  await page.getByRole('button',{name:'Appeals',exact:true}).click();
+  await expect(page.getByText(statement)).toBeVisible();
+  const restored=await request.post(decisionPath,{headers,data:decision});
+  expect(restored.status()).toBe(200);
+  expect((await restored.json()).restrictionLifted).toBe(true);
+  expect((await request.post(decisionPath,{headers,data:decision})).status()).toBe(409);
+  expect((await request.post('/api/auth/login',{data:{email:student,password:`Fixture-${suffix}-Password`}})).status()).toBe(200);
+  expect((await request.get('/api/tech-hub',{headers:memberHeaders})).status()).toBe(401);
 });

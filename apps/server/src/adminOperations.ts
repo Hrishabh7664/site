@@ -11,6 +11,7 @@ import {removeConversationAccess} from './messaging.js';
 import {academicAdminRoutes} from './academic.js';
 import {reputationAdminRoutes} from './reputation.js';
 import {insertTechItem,techItemInput} from './techHub.js';
+import {mailer} from './services/mailer.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
 const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
@@ -19,6 +20,48 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
   app.addHook('preHandler',async(request,reply)=>{const account=await guildMaster(app,request,reply);if(account)(request as FastifyRequest & {adminId:string}).adminId=account.id;});
   academicAdminRoutes(app);
   reputationAdminRoutes(app);
+  app.get('/appeals',async(request,reply)=>{
+    const parsed=z.object({status:z.enum(['pending','reviewed']).default('pending'),offset:z.coerce.number().int().min(0).max(100000).default(0)}).safeParse(request.query);
+    if(!parsed.success)return fail(reply,400,'INVALID_QUERY');
+    const rows=await pool.query(`SELECT a.id,a.user_id AS "userId",u.visible_name AS "visibleName",
+      a.restriction,a.statement,a.created_at AS "createdAt",a.decision,a.decided_at AS "decidedAt"
+      FROM moderation_appeals a JOIN users u ON u.id=a.user_id WHERE (a.decision IS NULL)=($1='pending')
+      ORDER BY a.created_at DESC,a.id DESC LIMIT 51 OFFSET $2`,[parsed.data.status,parsed.data.offset]);
+    return {items:rows.rows.slice(0,50),hasMore:rows.rows.length>50};
+  });
+  app.post('/appeals/:id/decision',async(request,reply)=>{
+    const id=uuid.safeParse((request.params as {id:string}).id);
+    const parsed=z.object({decision:z.enum(['lifted','upheld']),confirm:z.literal('DECIDE'),reason}).strict().safeParse(request.body);
+    if(!id.success||!parsed.success)return fail(reply,400,'INVALID_INPUT');
+    const {decision}=parsed.data;
+    const reviewed=await transaction(async client=>{
+      const subject=await client.query(`SELECT a.user_id,u.email
+        FROM moderation_appeals a JOIN users u ON u.id=a.user_id WHERE a.id=$1 FOR UPDATE OF u`,[id.data]);
+      if(!subject.rowCount)return null;
+      const decided=await client.query('UPDATE moderation_appeals SET decision=$2,decided_at=now() WHERE id=$1 AND decision IS NULL RETURNING user_id',[id.data,decision]);
+      if(!decided.rowCount)return false;
+      const userId=decided.rows[0].user_id as string;
+      let lifted=false;
+      if(decision==='lifted'){
+        const restored=await client.query(`UPDATE users u SET banned_at=NULL,suspended_until=NULL FROM moderation_appeals a
+          WHERE a.id=$1 AND a.user_id=u.id AND (
+            (a.restriction='ban' AND u.banned_at=a.restriction_until)
+            OR (a.restriction='suspension' AND u.banned_at IS NULL AND u.suspended_until=a.restriction_until AND u.suspended_until>now())
+          ) RETURNING u.id`,[id.data]);
+        lifted=Boolean(restored.rowCount);
+      }
+      await audit(client,actor(request),'appeal_'+decision,'user',userId,parsed.data.reason,{appealId:id.data,restrictionLifted:lifted});
+      return {email:String(subject.rows[0].email),lifted};
+    });
+    if(reviewed===null)return fail(reply,404,'APPEAL_NOT_FOUND');
+    if(reviewed===false)return fail(reply,409,'APPEAL_ALREADY_REVIEWED');
+    const outcome=reviewed.lifted?'The appealed restriction has been lifted. Sign in again to use Guild.'
+      :decision==='upheld'?'Guild Master reviewed the appeal and upheld the restriction.'
+      :'Guild Master reviewed the appeal. The appealed restriction has already ended or changed.';
+    try{await mailer.send(reviewed.email,'Guild moderation appeal reviewed',outcome,`<p>${outcome}</p>`);}
+    catch{app.log.warn('Could not deliver moderation appeal decision email');}
+    return {ok:true,restrictionLifted:reviewed.lifted};
+  });
   app.post('/tech-club/publications',async(request,reply)=>{
     const parsed=z.object({item:techItemInput,reason}).strict().safeParse(request.body);
     if(!parsed.success||!['announcement','event'].includes(parsed.data.item.format))return fail(reply,400,'INVALID_TECH_ITEM');

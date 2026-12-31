@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { Link } from '../lib/router';
-import { api, tokenKey } from '../services/api';
+import { api, request, tokenKey } from '../services/api';
 import { useLobbyStore } from '../services/lobbyStore';
 
-type Mode = 'login' | 'signup' | 'verify' | 'recover' | 'reset';
+type Mode = 'login' | 'signup' | 'verify' | 'recover' | 'reset' | 'appeal' | 'appeal-confirm';
 
 export default function AuthLanding({ onDone }: { onDone: () => void }) {
   const login = useLobbyStore(state => state.login);
@@ -13,6 +13,7 @@ export default function AuthLanding({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [code, setCode] = useState('');
+  const [statement,setStatement]=useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -35,10 +36,19 @@ export default function AuthLanding({ onDone }: { onDone: () => void }) {
       else if (mode === 'signup') { await api.register({ email, password }); switchMode('verify'); setResendAvailableAt(Date.now()+60000); setNotice('Check your email for a six-digit verification code.'); }
       else if (mode === 'verify') { const result = await api.verify(email, code); localStorage.setItem(tokenKey, result.token); onDone(); }
       else if (mode === 'recover') { await api.requestRecovery(email); switchMode('reset'); setNotice('If the account exists, a recovery code has been sent.'); }
+      else if (mode === 'appeal') {
+        await request('/auth/appeals/request',{method:'POST',body:JSON.stringify({email})});
+        switchMode('appeal-confirm');setNotice('If this restriction can be appealed, a six-digit code was sent to your college email.');
+      }
+      else if (mode === 'appeal-confirm') {
+        await request('/auth/appeals',{method:'POST',body:JSON.stringify({email,code,statement})});
+        setStatement('');switchMode('login');setNotice('Appeal submitted. Guild Master will review it and email the decision.');
+      }
       else { await api.completeRecovery(email, code, password); switchMode('login'); setNotice('Password updated. Log in with your new password.'); }
     } catch (cause) {
       const err = cause as Error & { status?: number;code?:string };
-      if (mode === 'login' && err.status === 403) { switchMode('verify'); setNotice('Verify your college email before signing in.'); }
+      if (mode === 'login' && err.code === 'ACCOUNT_RESTRICTED') { switchMode('appeal');setNotice('This account is restricted. You can request an appeal code.'); }
+      else if (mode === 'login' && err.status === 403) { switchMode('verify'); setNotice('Verify your college email before signing in.'); }
       else if(mode==='signup'&&err.code==='EMAIL_DELIVERY_FAILED'){switchMode('verify');setError('Your account was created, but we could not send the code. Try resending it.');}
       else if(mode==='signup'&&err.code==='ACCOUNT_CONFLICT'){setAccountConflict(true);setError('An account already exists for this email. Log in, or continue verification if it is pending.');}
       else if(err.code==='CODE_EXPIRED')setError('This code has expired. Request a new code.');
@@ -56,11 +66,14 @@ export default function AuthLanding({ onDone }: { onDone: () => void }) {
       {mode==='signup'&&<small>Students: firstname.lastname_branch_year@tsdcem.ac.in. Campus Head flair: name or firstname.lastname@tsdcem.ac.in. The flair reflects email format, not verified faculty status.</small>}
       {(mode === 'login' || mode === 'signup' || mode === 'reset') && <><label htmlFor="college-password">Password</label><input id="college-password" type="password" value={password} onChange={event => setPassword(event.target.value)} required/></>}
       {(mode === 'signup' || mode === 'reset') && <><label htmlFor="college-confirm">Confirm password</label><input id="college-confirm" type="password" value={confirm} onChange={event => setConfirm(event.target.value)} required/></>}
-      {(mode === 'verify' || mode === 'reset') && <><label htmlFor="college-code">Six-digit code</label><input id="college-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={event => setCode(event.target.value.replace(/\D/g,''))} required/></>}
+      {(mode === 'verify' || mode === 'reset' || mode === 'appeal-confirm') && <><label htmlFor="college-code">Six-digit code</label><input id="college-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={event => setCode(event.target.value.replace(/\D/g,''))} required/></>}
+      {mode==='appeal-confirm'&&<><label htmlFor="appeal-statement">Why should Guild Master reconsider the restriction?</label><textarea id="appeal-statement" minLength={20} maxLength={2000} value={statement} onChange={event=>setStatement(event.target.value)} required/></>}
       {error && <small role="alert">{error}</small>}{notice && <small role="status">{notice}</small>}
-      <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Please wait...' : ({ login: 'Log in', signup: 'Create account', verify: 'Verify email', recover: 'Send recovery code', reset: 'Reset password' }[mode])} <ArrowRight size={17}/></button>
+      <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Please wait...' : ({ login: 'Log in', signup: 'Create account', verify: 'Verify email', recover: 'Send recovery code', reset: 'Reset password',appeal:'Send appeal code','appeal-confirm':'Submit appeal' }[mode])} <ArrowRight size={17}/></button>
     </form>
     {mode === 'login' && <button className="auth-link" onClick={() => switchMode('recover')}>Forgot password?</button>}
+    {mode === 'login' && <button className="auth-link" onClick={() => switchMode('appeal')}>Appeal an account restriction</button>}
+    {mode === 'appeal-confirm' && <button className="auth-link" onClick={() => switchMode('appeal')}>Request a new appeal code</button>}
     {mode === 'signup' && accountConflict && <button className="auth-link" onClick={() => switchMode('verify')}>Continue email verification</button>}
     {mode === 'verify' && <button className="auth-link" disabled={busy||resendSeconds>0} onClick={async () => { setBusy(true);setError('');setNotice('');try { await api.resendVerification(email);setCode('');setResendAvailableAt(Date.now()+60000);setNotice('If this account is pending, a new code was sent.'); } catch (cause) { const err=cause as Error&{code?:string};if(err.code==='RESEND_COOLDOWN')setResendAvailableAt(Date.now()+60000);setError(err.code==='EMAIL_DELIVERY_FAILED'?'The email service could not send a code. Please try again.':err.message); }finally{setBusy(false);} }}>{resendSeconds>0?`Resend in ${resendSeconds}s`:'Resend verification code'}</button>}
     {(mode === 'recover' || mode === 'reset') && <button className="auth-link" onClick={() => switchMode('login')}>Back to login</button>}

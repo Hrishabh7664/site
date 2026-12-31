@@ -6,7 +6,7 @@ import type { PoolClient } from "pg";
 import { pool, redis } from "./db/clients.js";
 import { challengeSecret, collegeDomains, jwtSecret } from "./config.js";
 import { mailer } from "./services/mailer.js";
-import { otpEmail } from './services/otpEmail.js';
+import { otpEmail, type EmailPurpose } from './services/otpEmail.js';
 import { createWithGeneratedVisibleName, isVisibleNameConflict, realNameFromCollegeEmail } from './services/studentIdentity.js';
 import { autoJoinDefaults } from "./services/communityService.js";
 import {setting} from './platformPolicy.js';
@@ -33,7 +33,7 @@ const nameRule = z.string().trim().min(2).max(80);
 type Account = { id: string; username: string; name: string | null; visibleName: string | null; avatarUrl: string; flair: string | null };
 const selectAccount = 'SELECT id, (\'student_\'||left(replace(id::text,\'-\',\'\'),8)) AS username, name, visible_name AS "visibleName", avatar_url AS "avatarUrl", guild_primary_flair(id,flair) AS flair FROM users WHERE id=$1';
 const cookie = { path: "/api/auth", httpOnly: true, sameSite: "strict" as const, secure: process.env.NODE_ENV === "production" };
-type Purpose = "verify_email" | "recover_password";
+type Purpose = EmailPurpose;
 const challengeHash = (userId: string, purpose: Purpose, code: string) => createHmac("sha256", challengeSecret || jwtSecret).update(`${userId}:${purpose}:${code}`).digest("hex");
 const throttleKey = (value: string) => createHash("sha256").update(value).digest("hex");
 async function limited(request: FastifyRequest, reply: FastifyReply, action: string, identity: string, max: number, seconds: number) {
@@ -210,6 +210,47 @@ export function authRoutes(app: FastifyInstance) {
       return { ok: true };
     } catch (e) { await client.query("ROLLBACK"); throw e; }
     finally { client.release(); }
+  });
+  app.post('/api/auth/appeals/request',async(request,reply)=>{
+    const parsed=z.object({email:z.string().trim().toLowerCase()}).strict().safeParse(request.body);
+    if(!parsed.success||!parseCollegeEmail(parsed.data.email))return error(reply,400,'INVALID_COLLEGE_EMAIL','email');
+    const {email}=parsed.data;
+    if(await limited(request,reply,'appeal_request',email,5,3600))return;
+    const eligible=await pool.query(`SELECT u.id FROM users u WHERE email=$1 AND email_verified_at IS NOT NULL
+      AND (banned_at IS NOT NULL OR suspended_until>now())
+      AND NOT EXISTS(SELECT 1 FROM moderation_appeals a WHERE a.user_id=u.id
+        AND a.restriction=CASE WHEN u.banned_at IS NULL THEN 'suspension' ELSE 'ban' END
+        AND a.restriction_until=coalesce(u.banned_at,u.suspended_until))`,[email]);
+    if(eligible.rowCount){
+      try{await sendChallenge(eligible.rows[0].id,email,'moderation_appeal');}
+      catch(cause){if(cause instanceof EmailDeliveryError)return deliveryFailure(reply);throw cause;}
+    }
+    return {ok:true};
+  });
+  app.post('/api/auth/appeals',async(request,reply)=>{
+    const parsed=z.object({email:z.string().trim().toLowerCase(),code:z.string().regex(/^\d{6}$/),statement:z.string().trim().min(20).max(2000)}).strict().safeParse(request.body);
+    if(!parsed.success||!parseCollegeEmail(parsed.data.email))return error(reply,400,'INVALID_APPEAL');
+    const {email,code,statement}=parsed.data;
+    if(await limited(request,reply,'appeal_submit',email,12,900))return;
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      const eligible=await client.query(`SELECT id FROM users WHERE email=$1 AND email_verified_at IS NOT NULL
+        AND (banned_at IS NOT NULL OR suspended_until>now()) FOR UPDATE`,[email]);
+      const user=eligible.rows[0];
+      const outcome=user?await consumeChallenge(user.id,'moderation_appeal',code,client):'invalid';
+      if(outcome!=='valid'){
+        await client.query('COMMIT');
+        return error(reply,400,outcome==='expired'?'CODE_EXPIRED':'INVALID_OR_EXPIRED_CODE');
+      }
+      const inserted=await client.query(`INSERT INTO moderation_appeals(user_id,restriction,restriction_until,statement)
+        SELECT id,CASE WHEN banned_at IS NULL THEN 'suspension' ELSE 'ban' END, coalesce(banned_at,suspended_until),$2
+        FROM users WHERE id=$1 AND (banned_at IS NOT NULL OR suspended_until>now())
+        ON CONFLICT(user_id,restriction,restriction_until) DO NOTHING RETURNING id`,[user.id,statement]);
+      await client.query('COMMIT');
+      return inserted.rowCount?reply.code(201).send({id:inserted.rows[0].id}):error(reply,409,'APPEAL_UNAVAILABLE');
+    }catch(cause){await client.query('ROLLBACK');throw cause;}
+    finally{client.release();}
   });
   app.post("/api/auth/refresh", async (request, reply) => {
     const token = request.cookies.refresh;

@@ -15,6 +15,7 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | College Corner | `GET/POST /college-corner`, `GET/DELETE /college-corner/:id`, `PATCH /college-corner/:id/status`, `POST /college-corner/:id/responses`; post vote, comment and report routes also apply |
 | Discovery | `GET/PUT /discovery/me`, `GET /discovery/recommendations`, `GET /discovery/groups` |
 | Tech Club | `GET/POST /tech-hub`, `GET/PATCH/DELETE /tech-hub/:id`, `GET /tech-hub/member-chat`, `POST /admin/tech-club/publications`, `POST /admin/communities/:id/tech-membership`. See [Tech Club permissions](tech-club-permissions.md). |
+| Moderation appeals | `POST /auth/appeals/request` sends a mailbox challenge for eligible restrictions. `POST /auth/appeals` consumes the code and files one appeal per restriction. Guild Master reviews with `GET /admin/appeals` and `POST /admin/appeals/:id/decision`. |
 | Notifications | `GET /notifications`, `/notifications/unread-count`, `/notifications/preferences`; `POST /notifications/:id/read`, `/notifications/read-all`; `PUT /notifications/preferences` |
 
 Validation failures and authorization failures return an `error` object with `code` and `message`. Integration tests in `apps/server/tests` exercise request bodies, authorization, and response shapes. The Socket.IO arcade handshake uses the same access token as the website.
