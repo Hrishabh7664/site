@@ -14,6 +14,7 @@ export async function drainMediaCleanup(){
       LEFT JOIN post_attachments pa ON pa.asset_id=a.id LEFT JOIN posts p ON p.id=pa.post_id
       WHERE (p.deleted_at IS NOT NULL OR (pa.asset_id IS NULL AND a.created_at<now()-interval '7 days'))
         AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.asset_id=a.id)
+        AND NOT EXISTS(SELECT 1 FROM conversations c WHERE c.avatar_asset_id=a.id)
       ORDER BY a.created_at LIMIT 50 FOR UPDATE OF a SKIP LOCKED`);
     const keys=stale.rows.map(row=>row.storage_key as string);
     await enqueueMediaDeletion(client,keys);

@@ -35,16 +35,12 @@ async function access(postId:string,userId:string):Promise<PostAccess|null>{
     WHERE p.id=$1`,[postId,userId]);return found.rows[0]??null;
 }
 function canRead(post:PostAccess){return !post.deleted_at&&!post.is_blocked&&(!post.community_id||post.visibility==='public'||Boolean(post.viewer_role));}
-function canInteract(post:PostAccess){return !post.community_id||Boolean(post.viewer_role)||post.community_slug==='tech-hub';}
+function canInteract(post:PostAccess){return !post.community_id||Boolean(post.viewer_role)||post.community_slug==='tech-hub'||post.community_slug==='campus';}
 async function isOwner(post:PostAccess,userId:string){if(post.author_id===userId)return true;if(!post.anonymous)return false;const found=await pool.query('SELECT 1 FROM anonymous_post_authors WHERE post_id=$1 AND user_id=$2',[post.id,userId]);return Boolean(found.rowCount);}
 function isModerator(user:Viewer){return user.role==='super_admin';}
 function decodeCursor(raw:unknown){if(raw===undefined)return null;if(typeof raw!=='string')return false;try{return uuid.parse(Buffer.from(raw,'base64url').toString());}catch{return false;}}
 function encodeCursor(id:string){return Buffer.from(id).toString('base64url');}
-async function postLink(id:string){const found=await pool.query(`SELECT CASE WHEN EXISTS(SELECT 1 FROM confessions WHERE post_id=$1) THEN '/confessions'
-  WHEN EXISTS(SELECT 1 FROM corner_items WHERE post_id=$1) THEN '/college-corner'
-  WHEN EXISTS(SELECT 1 FROM tech_hub_items WHERE post_id=$1) THEN '/tech-club'
-  WHEN c.slug IS NOT NULL THEN '/communities/'||c.slug ELSE '/feed' END AS link
-  FROM posts p LEFT JOIN communities c ON c.id=p.community_id WHERE p.id=$1`,[id]);return String(found.rows[0]?.link??'/feed');}
+function postLink(id:string){return '/posts/'+id;}
 
 async function summaries(ids:string[],userId:string){
   if(!ids.length)return [];
@@ -54,6 +50,7 @@ async function summaries(ids:string[],userId:string){
     CASE WHEN p.anonymous THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS "authorFlair",
     CASE WHEN p.anonymous THEN NULL ELSE u.avatar_url END AS "authorAvatarUrl",
     c.slug AS "communitySlug",c.name AS "communityName",m.role AS "viewerCommunityRole",
+    EXISTS(SELECT 1 FROM confessions cf WHERE cf.post_id=p.id) AS "isConfession",
     coalesce(p.author_id=$1,false) OR EXISTS(SELECT 1 FROM anonymous_post_authors a WHERE a.post_id=p.id AND a.user_id=$1) AS "viewerIsAuthor",
     (SELECT coalesce(sum(v.value),0)::int FROM post_votes v WHERE v.post_id=p.id) AS score,
     (SELECT count(*)::int FROM post_comments pc WHERE pc.post_id=p.id AND pc.deleted_at IS NULL) AS "commentCount",
@@ -93,7 +90,8 @@ export function postRoutes(app:FastifyInstance){
         AND NOT EXISTS(SELECT 1 FROM corner_items ci WHERE ci.post_id=p.id)
         AND NOT EXISTS(SELECT 1 FROM tech_hub_items ti WHERE ti.post_id=p.id)
         AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=coalesce(p.author_id,apa.user_id)) OR (b.blocked_id=$1 AND b.blocker_id=coalesce(p.author_id,apa.user_id)))
-        AND ($2::text IS NULL OR c.slug=$2) AND ($3::text IS NULL OR to_tsvector('simple',p.body) @@ plainto_tsquery('simple',$3))
+        AND ($2::text IS NULL OR c.slug=$2 OR ($2='campus' AND p.community_id IS NULL))
+        AND ($3::text IS NULL OR to_tsvector('simple',p.body) @@ plainto_tsquery('simple',$3))
         AND (NOT $4::boolean OR EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=$1))
     ), anchor AS (SELECT id,created_at,score,pinned FROM ranked WHERE id=$5::uuid)
       SELECT r.id,r.created_at,r.score,r.pinned FROM ranked r LEFT JOIN anchor a ON true WHERE
@@ -122,8 +120,8 @@ export function postRoutes(app:FastifyInstance){
       if(anonymous)await client.query('INSERT INTO anonymous_post_authors(post_id,user_id) VALUES($1,$2)',[id,user.id]);
       if(pollOptions)for(let i=0;i<pollOptions.length;i++)await client.query('INSERT INTO poll_options(post_id,label,position) VALUES($1,$2,$3)',[id,pollOptions[i],i]);
       for(const assetId of attachmentIds){const linked=await client.query(`INSERT INTO post_attachments(post_id,asset_id)
-        SELECT $1,a.id FROM media_assets a WHERE a.id=$2 AND a.owner_id=$3 AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id) AND NOT EXISTS(SELECT 1 FROM messages msg WHERE msg.asset_id=a.id) RETURNING asset_id`,[id,assetId,user.id]);if(!linked.rowCount){await client.query('ROLLBACK');return error(reply,400,'INVALID_ATTACHMENT');}}
-      await client.query('COMMIT');try{await notifyMentions(body,id,user.id,id,communitySlug?`/communities/${communitySlug}`:'/feed');}catch{app.log.error('Mention notification failed');}
+        SELECT $1,a.id FROM media_assets a WHERE a.id=$2 AND a.owner_id=$3 AND NOT EXISTS(SELECT 1 FROM post_attachments pa WHERE pa.asset_id=a.id) AND NOT EXISTS(SELECT 1 FROM messages msg WHERE msg.asset_id=a.id) AND NOT EXISTS(SELECT 1 FROM conversations c WHERE c.avatar_asset_id=a.id) FOR UPDATE OF a RETURNING asset_id`,[id,assetId,user.id]);if(!linked.rowCount){await client.query('ROLLBACK');return error(reply,400,'INVALID_ATTACHMENT');}}
+      await client.query('COMMIT');try{await notifyMentions(body,id,user.id,id,postLink(id));}catch{app.log.error('Mention notification failed');}
       return reply.code(201).send((await summaries([id],user.id))[0]);
     }catch(cause){await client.query('ROLLBACK');throw cause;}finally{client.release();}
   });
@@ -216,20 +214,45 @@ export function postRoutes(app:FastifyInstance){
     const user=await viewer(app,request,reply);if(!user)return reply;
     const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
     const post=await access(id,user.id);if(!post||post.deleted_at)return error(reply,404,'POST_NOT_FOUND');if(!canRead(post))return error(reply,403,'COMMUNITY_PRIVATE');
-    const parsed=z.object({cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(50).default(30)}).safeParse(request.query);if(!parsed.success)return error(reply,400,'INVALID_CURSOR');
+    const parsed=z.object({cursor:z.string().optional(),limit:z.coerce.number().int().min(1).max(50).default(30),
+      parent:z.union([uuid,z.literal('root')]).optional(),sort:z.enum(['best','top','latest','controversial']).optional(),q:z.string().trim().max(100).optional()}).safeParse(request.query);
+    if(!parsed.success)return error(reply,400,'INVALID_QUERY');
+    const {parent,sort,q,limit}=parsed.data;
     const cursor=decodeCursor(parsed.data.cursor);if(cursor===false)return error(reply,400,'INVALID_CURSOR');
-    const found=await pool.query(`SELECT pc.id,pc.parent_id AS "parentId",pc.body,pc.anonymous,pc.created_at AS "createdAt",
-      CASE WHEN pc.anonymous THEN NULL ELSE pc.author_id END AS "authorId",
-      CASE WHEN pc.anonymous THEN NULL ELSE u.visible_name END AS "authorName",
-      CASE WHEN pc.anonymous THEN NULL ELSE guild_primary_flair(u.id,u.flair) END AS "authorFlair",
-      coalesce(pc.author_id=$2,false) OR EXISTS(SELECT 1 FROM anonymous_comment_authors a WHERE a.comment_id=pc.id AND a.user_id=$2) AS "viewerIsAuthor",
-      (SELECT coalesce(sum(v.value),0)::int FROM comment_votes v WHERE v.comment_id=pc.id) AS score,
-      (SELECT value FROM comment_votes v WHERE v.comment_id=pc.id AND v.user_id=$2) AS "viewerVote"
-      ,EXISTS(SELECT 1 FROM accepted_answers a WHERE a.post_id=pc.post_id AND a.comment_id=pc.id) AS "acceptedAnswer"
+    const ordering=sort==='best'?'score::numeric/(2+extract(epoch FROM now()-created_at)/3600) DESC,created_at DESC,id DESC'
+      :sort==='top'?'score DESC,created_at DESC,id DESC'
+      :sort==='controversial'?'(vote_count-abs(score)) DESC,vote_count DESC,created_at DESC,id DESC'
+      :sort==='latest'?'created_at DESC,id DESC':'created_at,id';
+    const found=await pool.query(`WITH visible AS (
+      SELECT pc.id,pc.parent_id,pc.post_id,pc.body,pc.anonymous,pc.created_at,pc.author_id,
+        u.visible_name,u.avatar_url,u.flair,aca.user_id AS anonymous_id
       FROM post_comments pc LEFT JOIN users u ON u.id=pc.author_id LEFT JOIN anonymous_comment_authors aca ON aca.comment_id=pc.id
-      WHERE pc.post_id=$1 AND pc.deleted_at IS NULL AND ($3::uuid IS NULL OR (pc.created_at,pc.id)>(SELECT created_at,id FROM post_comments WHERE id=$3::uuid AND post_id=$1))
-        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(pc.author_id,aca.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(pc.author_id,aca.user_id)))
-      ORDER BY pc.created_at,pc.id LIMIT $4`,[id,user.id,cursor,parsed.data.limit+1]);
+      WHERE pc.post_id=$1 AND pc.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks b
+        WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(pc.author_id,aca.user_id))
+           OR (b.blocked_id=$2 AND b.blocker_id=coalesce(pc.author_id,aca.user_id)))
+    ), ranked AS (
+      SELECT v.*,coalesce(ballots.score,0)::int AS score,ballots.vote_count,
+        (SELECT value FROM comment_votes WHERE comment_id=v.id AND user_id=$2) AS "viewerVote"
+      FROM visible v CROSS JOIN LATERAL (
+        SELECT sum(value) AS score,count(*) AS vote_count FROM comment_votes WHERE comment_id=v.id
+      ) ballots
+      WHERE ($5::text IS NULL OR
+        CASE WHEN $5='root' THEN NOT EXISTS(SELECT 1 FROM visible parent WHERE parent.id=v.parent_id)
+             ELSE v.parent_id::text=$5 END)
+        AND ($6::text IS NULL OR strpos(lower(v.body),lower($6))>0)
+    ), ordered AS (
+      SELECT ranked.*,row_number() OVER(ORDER BY ${ordering}) AS position FROM ranked
+    )
+    SELECT v.id,v.parent_id AS "parentId",v.body,v.anonymous,v.created_at AS "createdAt",
+      CASE WHEN NOT v.anonymous THEN v.author_id END AS "authorId",
+      CASE WHEN NOT v.anonymous THEN v.visible_name END AS "authorName",
+      CASE WHEN NOT v.anonymous THEN v.avatar_url END AS "authorAvatarUrl",
+      CASE WHEN NOT v.anonymous THEN guild_primary_flair(v.author_id,v.flair) END AS "authorFlair",
+      coalesce(coalesce(v.author_id,v.anonymous_id)=$2,false) AS "viewerIsAuthor",v.score,v."viewerVote",
+      (SELECT count(*)::int FROM visible child WHERE child.parent_id=v.id) AS "replyCount",
+      EXISTS(SELECT 1 FROM accepted_answers a WHERE a.post_id=v.post_id AND a.comment_id=v.id) AS "acceptedAnswer"
+    FROM ordered v WHERE $3::uuid IS NULL OR v.position>(SELECT position FROM ordered WHERE id=$3)
+    ORDER BY v.position LIMIT $4`,[id,user.id,cursor,limit+1,parent??null,q||null]);
     const items=found.rows.slice(0,parsed.data.limit);return {items,nextCursor:found.rows.length>parsed.data.limit?encodeCursor(items.at(-1).id):null};
   });
 
@@ -242,7 +265,12 @@ export function postRoutes(app:FastifyInstance){
     const confession=await pool.query('SELECT 1 FROM confessions WHERE post_id=$1',[id]);
     const anonymous=Boolean(confession.rowCount)||parsed.data.anonymous;
     if(anonymous&&!(await setting('anonymous_posts_enabled')))return error(reply,403,'ANONYMOUS_POSTS_DISABLED');
-    if(parentId){const parent=await pool.query('SELECT 1 FROM post_comments WHERE id=$1 AND post_id=$2 AND deleted_at IS NULL',[parentId,id]);if(!parent.rowCount)return error(reply,400,'INVALID_PARENT');}
+    if(parentId){
+      const parent=await pool.query(`SELECT 1 FROM post_comments c LEFT JOIN anonymous_comment_authors a ON a.comment_id=c.id
+        WHERE c.id=$1 AND c.post_id=$2 AND c.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks b
+          WHERE (b.blocker_id=$3 AND b.blocked_id=coalesce(c.author_id,a.user_id)) OR (b.blocked_id=$3 AND b.blocker_id=coalesce(c.author_id,a.user_id)))`,[parentId,id,user.id]);
+      if(!parent.rowCount)return error(reply,400,'INVALID_PARENT');
+    }
     const client=await pool.connect();try{await client.query('BEGIN');const inserted=await client.query('INSERT INTO post_comments(post_id,parent_id,author_id,anonymous,body) VALUES($1,$2,$3,$4,$5) RETURNING id',[id,parentId??null,anonymous?null:user.id,anonymous,body]);
       const commentId=inserted.rows[0].id;if(anonymous)await client.query('INSERT INTO anonymous_comment_authors(comment_id,user_id) VALUES($1,$2)',[commentId,user.id]);await client.query('COMMIT');
       try{const recipient=parentId?await pool.query('SELECT coalesce(pc.author_id,a.user_id) AS id FROM post_comments pc LEFT JOIN anonymous_comment_authors a ON a.comment_id=pc.id WHERE pc.id=$1',[parentId]):await pool.query('SELECT coalesce(p.author_id,a.user_id) AS id FROM posts p LEFT JOIN anonymous_post_authors a ON a.post_id=p.id WHERE p.id=$1',[id]);
@@ -290,6 +318,21 @@ export function postRoutes(app:FastifyInstance){
         accepted_at=CASE WHEN accepted_answers.comment_id<>excluded.comment_id THEN now() ELSE accepted_answers.accepted_at END
       RETURNING post_id`,[id.data,input.data.commentId,user.id]);
     return answer.rowCount?{ok:true}:error(reply,409,'ANSWER_UNAVAILABLE');
+  });
+
+  app.post('/api/comments/:id/report',async(request,reply)=>{
+    const user=await viewer(app,request,reply);if(!user)return reply;
+    const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return error(reply,400,'INVALID_ID');
+    const parsed=z.object({reason:z.string().trim().min(3).max(500)}).strict().safeParse(request.body);
+    if(!parsed.success)return error(reply,400,'INVALID_REASON');
+    const found=await pool.query(`SELECT c.post_id FROM post_comments c LEFT JOIN anonymous_comment_authors a ON a.comment_id=c.id
+      WHERE c.id=$1 AND c.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks b
+        WHERE (b.blocker_id=$2 AND b.blocked_id=coalesce(c.author_id,a.user_id)) OR (b.blocked_id=$2 AND b.blocker_id=coalesce(c.author_id,a.user_id)))`,[id,user.id]);
+    const post=found.rowCount?await access(found.rows[0].post_id,user.id):null;
+    if(!post||!canRead(post))return error(reply,404,'COMMENT_NOT_FOUND');
+    await pool.query(`INSERT INTO comment_reports(comment_id,reporter_id,reason) VALUES($1,$2,$3)
+      ON CONFLICT(comment_id,reporter_id) DO UPDATE SET reason=excluded.reason`,[id,user.id,parsed.data.reason]);
+    return reply.code(202).send({ok:true});
   });
 
   app.patch('/api/comments/:id',async(request,reply)=>{

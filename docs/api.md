@@ -50,3 +50,9 @@ A direct chat with a discoverable non-friend starts as a pending request. The se
 ## Campus highlights
 
 The feed displays the current Guild Master announcement from platform settings and community activity over seven days. Its other sections query the scoped tournament schedule, public Tech Club events, trusted Arcade standings, consented academic rankings and the existing opt-in student discovery service. An entry appears only when its source API has eligible data for the viewer.
+
+## Discussion threads and messages
+
+`GET /posts/:id/comments` accepts `parent=root` for the first level or a comment ID for its direct replies. The `sort` options are `best`, `top`, `latest` and `controversial`. The optional `q` value searches visible comment bodies. Branches and search results are paginated. `POST /comments/:id/report` submits an eligible comment to the Guild Master reports queue.
+
+Conversation summaries include the latest visible message and its timestamp, the permitted student avatar, and the optional private group picture. `POST /conversations/groups` accepts an existing staged image as `avatarAssetId`. Text and attachment messages can quote a visible message in the same conversation through `replyToId`. The server checks membership, private media access and blocks when returning quotes or group pictures.

@@ -23,6 +23,8 @@ async function probe(url:string|undefined){if(!url)return null;try{return (await
 const reportsSql=`SELECT r.id,'post' AS source,r.reason,r.created_at AS "createdAt",r.post_id AS "targetId",left(p.body,500) AS excerpt,
   CASE WHEN p.anonymous THEN NULL ELSE p.author_id END AS "subjectId",d.status
   FROM post_reports r JOIN posts p ON p.id=r.post_id LEFT JOIN admin_report_decisions d ON d.source='post' AND d.report_id=r.id
+  UNION ALL SELECT r.id,'comment',r.reason,r.created_at,r.comment_id,left(c.body,500),CASE WHEN c.anonymous THEN NULL ELSE c.author_id END,d.status
+  FROM comment_reports r JOIN post_comments c ON c.id=r.comment_id LEFT JOIN admin_report_decisions d ON d.source='comment' AND d.report_id=r.id
   UNION ALL SELECT r.id,'message',r.reason,r.created_at,r.message_id,left(m.body,500),m.sender_id,d.status
   FROM message_reports r JOIN messages m ON m.id=r.message_id LEFT JOIN admin_report_decisions d ON d.source='message' AND d.report_id=r.id
   UNION ALL SELECT r.id,'user',r.reason,r.created_at,r.reported_id,left(u.visible_name,500),r.reported_id,d.status
@@ -31,7 +33,7 @@ const reportsSql=`SELECT r.id,'post' AS source,r.reason,r.created_at AS "created
   FROM community_reports r JOIN communities c ON c.id=r.community_id LEFT JOIN admin_report_decisions d ON d.source='community' AND d.report_id=r.id
   UNION ALL SELECT r.id,'game',r.reason,r.created_at,r.match_id,left(g.game_id||' / '||g.room_code,500),r.reported_id,d.status
   FROM game_reports r JOIN game_matches g ON g.id=r.match_id LEFT JOIN admin_report_decisions d ON d.source='game' AND d.report_id=r.id`;
-const sourceTables={post:{table:'post_reports',column:'post_id'},message:{table:'message_reports',column:'message_id'},user:{table:'user_reports',column:'reported_id'},community:{table:'community_reports',column:'community_id'},game:{table:'game_reports',column:'match_id'}} as const;
+const sourceTables={comment:{table:'comment_reports',column:'comment_id'},post:{table:'post_reports',column:'post_id'},message:{table:'message_reports',column:'message_id'},user:{table:'user_reports',column:'reported_id'},community:{table:'community_reports',column:'community_id'},game:{table:'game_reports',column:'match_id'}} as const;
 
 export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
   app.addHook('preHandler',async(request,reply)=>{const account=await guildMaster(app,request,reply);if(account)(request as FastifyRequest & {adminId:string}).adminId=account.id;});
@@ -87,12 +89,12 @@ export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
     return {...counts.rows[0],...presence,communityActivity:communityActivity.rows,health:{database:db,redis:redisHealth,api:true,web:webHealth,gateway:gatewayHealth,gameServer:gameHealth}};
   });
   app.get('/reports',async(request,reply)=>{
-    const input=z.object({source:z.enum(['post','message','user','community','game']).optional(),status:z.enum(['pending','dismissed','resolved','all']).default('pending'),limit:z.coerce.number().int().min(1).max(100).default(50)}).safeParse(request.query);
+    const input=z.object({source:z.enum(['post','comment','message','user','community','game']).optional(),status:z.enum(['pending','dismissed','resolved','all']).default('pending'),limit:z.coerce.number().int().min(1).max(100).default(50)}).safeParse(request.query);
     if(!input.success)return fail(reply,400,'INVALID_FILTER');
     const found=await pool.query(`SELECT * FROM (${reportsSql}) reports WHERE ($1::text IS NULL OR source=$1) AND ($2='all' OR ($2='pending' AND status IS NULL) OR status=$2) ORDER BY "createdAt" DESC LIMIT $3`,[input.data.source??null,input.data.status,input.data.limit]);return {items:found.rows};
   });
   app.post('/reports/:source/:id/decision',async(request,reply)=>{
-    const params=z.object({source:z.enum(['post','message','user','community','game']),id:uuid}).safeParse(request.params);
+    const params=z.object({source:z.enum(['post','comment','message','user','community','game']),id:uuid}).safeParse(request.params);
     const body=z.object({decision:z.enum(['dismiss','remove']),reason,confirm:z.string().optional()}).strict().safeParse(request.body);
     if(!params.success||!body.success)return fail(reply,400,'INVALID_INPUT');
     const {source,id}=params.data,{decision}=body.data;if(decision==='remove'&&body.data.confirm!=='REMOVE')return fail(reply,409,'CONFIRM_REMOVE');
@@ -101,6 +103,7 @@ export const adminRoutes:FastifyPluginAsync=async(app:FastifyInstance)=>{
       const target=String(report.rows[0].target);
       if(decision==='remove'){
         if(source==='post')await client.query('UPDATE posts SET deleted_at=coalesce(deleted_at,now()) WHERE id=$1',[target]);
+        else if(source==='comment')await client.query('UPDATE post_comments SET deleted_at=coalesce(deleted_at,now()) WHERE id=$1',[target]);
         else if(source==='message')await client.query('UPDATE messages SET deleted_at=coalesce(deleted_at,now()) WHERE id=$1',[target]);
         else if(source==='community')await client.query('UPDATE communities SET archived_at=coalesce(archived_at,now()) WHERE id=$1',[target]);
         else return false;

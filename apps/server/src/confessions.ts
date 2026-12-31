@@ -58,12 +58,23 @@ export function confessionRoutes(app:FastifyInstance){
 
   app.get('/api/confessions/top',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;
-    const found=await pool.query(`SELECT p.id FROM confessions cf JOIN posts p ON p.id=cf.post_id
-      JOIN anonymous_post_authors author ON author.post_id=p.id WHERE p.deleted_at IS NULL AND p.created_at>=date_trunc('day',now())
+    const found=await pool.query(`SELECT p.id,coalesce(daily.score,0)::int AS score FROM confessions cf JOIN posts p ON p.id=cf.post_id
+      JOIN anonymous_post_authors author ON author.post_id=p.id
+      CROSS JOIN LATERAL (
+        SELECT sum(v.value) AS score FROM post_votes v JOIN users voter ON voter.id=v.user_id
+        WHERE v.post_id=p.id AND v.credited_at>=date_trunc('day',now()) AND v.user_id<>author.user_id
+        AND (voter.email_verified_at IS NOT NULL OR voter.access_approved_at IS NOT NULL)
+        AND voter.banned_at IS NULL AND (voter.suspended_until IS NULL OR voter.suspended_until<=now())
+        AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE
+          (b.blocker_id=v.user_id AND b.blocked_id=author.user_id) OR (b.blocker_id=author.user_id AND b.blocked_id=v.user_id))
+      ) daily
+      WHERE p.deleted_at IS NULL AND p.created_at>=date_trunc('day',now())
       AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=author.user_id) OR (b.blocked_id=$1 AND b.blocker_id=author.user_id))
-      ORDER BY (SELECT coalesce(sum(v.value),0) FROM post_votes v WHERE v.post_id=p.id) DESC,
+      ORDER BY score DESC,
         (SELECT count(*) FROM post_comments pc WHERE pc.post_id=p.id AND pc.deleted_at IS NULL) DESC,p.created_at DESC,p.id DESC LIMIT 1`,[user.id]);
-    return {item:found.rowCount?await detail(found.rows[0].id,user.id):null};
+    const row=found.rows[0];
+    const item=row?await detail(row.id,user.id):null;
+    return {item:item?{...item,score:row.score}:null};
   });
 
   app.get('/api/confessions/:id',async(request,reply)=>{

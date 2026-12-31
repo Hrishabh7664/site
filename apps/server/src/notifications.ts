@@ -55,11 +55,12 @@ export function notificationRoutes(app:FastifyInstance){
   app.post('/api/notifications/:id/read',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const id=(request.params as {id:string}).id;if(!uuid.safeParse(id).success)return fail(reply,400,'INVALID_ID');
     const updated=await pool.query('UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE id=$1 AND user_id=$2 RETURNING id',[id,user.id]);if(!updated.rowCount)return fail(reply,404,'NOTIFICATION_NOT_FOUND');
-    const count=await unreadCount(user.id);socketServer?.to(`user:${user.id}`).emit('notification:count',{unreadCount:count});return {ok:true,unreadCount:count};
+    const count=await unreadCount(user.id);socketServer?.to(`user:${user.id}`).emit('notification:read',{id,readAt:new Date().toISOString(),unreadCount:count});socketServer?.to(`user:${user.id}`).emit('notification:count',{unreadCount:count});return {ok:true,unreadCount:count};
   });
   app.post('/api/notifications/read-all',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;await pool.query('UPDATE notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL',[user.id]);
-    socketServer?.to(`user:${user.id}`).emit('notification:count',{unreadCount:0});return {ok:true,unreadCount:0};
+    const count=await unreadCount(user.id);
+    socketServer?.to(`user:${user.id}`).emit('notification:read',{readAt:new Date().toISOString(),unreadCount:count});socketServer?.to(`user:${user.id}`).emit('notification:count',{unreadCount:count});return {ok:true,unreadCount:count};
   });
   app.get('/api/notifications/preferences',async(request,reply)=>{
     const user=await actor(app,request,reply);if(!user)return reply;const found=await pool.query('SELECT type,enabled FROM notification_preferences WHERE user_id=$1',[user.id]);

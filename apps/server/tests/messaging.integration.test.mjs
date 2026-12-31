@@ -57,6 +57,11 @@ test('private and group messages persist before realtime delivery and enforce me
   assert.equal((await call(`/conversations/${groupId}/members`,'POST',{userId:b.id},b.token)).status,403);
   const pdf=Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF');const uploaded=await fetch(`${base}/api/media`,{method:'POST',headers:{Authorization:`Bearer ${a.token}`,'Content-Type':'application/octet-stream'},body:pdf});assert.equal(uploaded.status,201);const asset=await uploaded.json();
   const attached=await call(`/conversations/${groupId}/messages`,'POST',{kind:'attachment',assetId:asset.id,body:'Notes'},a.token);assert.equal(attached.status,201);
+  const quote=await call(`/conversations/${groupId}/messages`,'POST',{kind:'text',body:'I will read these.',replyToId:attached.data.id},b.token);
+  assert.equal(quote.status,201);assert.equal(quote.data.replyTo.body,'Notes');
+  assert.equal((await call(`/conversations/${groupId}/messages`,'POST',{kind:'text',body:'Wrong conversation',replyToId:first.data.id},b.token)).status,400);
+  const history=await call(`/conversations/${groupId}/messages`,'GET',undefined,c.token);
+  assert.equal(history.data.items.find(item=>item.id===quote.data.id).replyTo.id,attached.data.id);
   assert.equal((await fetch(`${base}/api/media/${asset.id}`,{headers:{Authorization:`Bearer ${b.token}`}})).status,200);
   assert.equal((await call(`/conversations/${groupId}/members/${c.id}`,'DELETE',undefined,b.token)).status,403);
   assert.equal((await call(`/conversations/${groupId}/members/${c.id}`,'DELETE',undefined,a.token)).status,200);

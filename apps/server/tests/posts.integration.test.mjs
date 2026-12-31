@@ -36,6 +36,16 @@ test('posts, anonymous identity, polls, comments, votes, saves and private scope
   assert.ok(commentPage.data.nextCursor);
   const nextCommentPage=await call(`/posts/${id}/comments?limit=1&cursor=${encodeURIComponent(commentPage.data.nextCursor)}`,'GET',undefined,bob);
   assert.equal(nextCommentPage.status,200);assert.notEqual(commentPage.data.items[0].id,nextCommentPage.data.items[0].id);
+  const roots=await call(`/posts/${id}/comments?parent=root&sort=best`,'GET',undefined,bob);
+  assert.equal(roots.status,200);
+  assert.ok(roots.data.items.some(item=>item.id===comment.data.id&&item.replyCount===1));
+  const replies=await call(`/posts/${id}/comments?parent=${comment.data.id}&sort=controversial`,'GET',undefined,bob);
+  assert.equal(replies.status,200);
+  assert.equal(replies.data.items.length,1);
+  const child=replies.data.items[0];
+  const searchComment=await call(`/posts/${id}/comments?sort=latest&q=${encodeURIComponent(child.body)}`,'GET',undefined,bob);
+  assert.ok(searchComment.data.items.some(item=>item.id===child.id));
+  assert.equal((await call(`/comments/${child.id}/report`,'POST',{reason:'Review the nested comment'},alice)).status,202);
   assert.equal((await call(`/comments/${comment.data.id}`,'PATCH',{body:'Unauthorized'},bob)).status,403);
   const cursorText=`Cursor integration ${Date.now()}`;
   const cursorA=await call('/posts','POST',{body:`${cursorText} A`},alice);

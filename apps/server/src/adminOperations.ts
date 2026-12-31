@@ -12,6 +12,7 @@ import {academicAdminRoutes} from './academic.js';
 import {reputationAdminRoutes} from './reputation.js';
 import {insertTechItem,techItemInput} from './techHub.js';
 import {mailer} from './services/mailer.js';
+import {notify} from './notifications.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
 const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
@@ -189,7 +190,18 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
       registration_deadline=coalesce($4,registration_deadline) WHERE id=$1 AND
         (status IN ('scheduled','open') OR status='running' AND $2='cancelled')
         AND coalesce($4,registration_deadline,starts_at)<=coalesce($3,starts_at)
-      RETURNING id`,[id.data,body.data.status,body.data.startsAt??null,body.data.registrationDeadline??null]);if(!found.rowCount)return false;
-      await audit(client,actor(request),'tournament_update','tournament',id.data,body.data.reason,{status:body.data.status});return true;});return changed?{ok:true}:fail(reply,409,'TOURNAMENT_NOT_EDITABLE');
+      RETURNING scope,branch`,[id.data,body.data.status,body.data.startsAt??null,body.data.registrationDeadline??null]);if(!found.rowCount)return null;
+      await audit(client,actor(request),'tournament_update','tournament',id.data,body.data.reason,{status:body.data.status});return found.rows[0];});
+    if(!changed)return fail(reply,409,'TOURNAMENT_NOT_EDITABLE');
+    if(body.data.status==='open'&&['college','branch'].includes(changed.scope)){
+      const eligible=await pool.query(`SELECT id FROM users WHERE role='student' AND email_verified_at IS NOT NULL
+        AND banned_at IS NULL AND (suspended_until IS NULL OR suspended_until<=now())
+        AND ($1::text='college' OR lower(branch)=lower($2))`,[changed.scope,changed.branch]);
+      for(let index=0;index<eligible.rows.length;index+=25){
+        await Promise.all(eligible.rows.slice(index,index+25).map(user=>notify(user.id,actor(request),'game_invite',id.data,
+          'Registration is open for a Guild tournament.','/gaming?tournament='+id.data)));
+      }
+    }
+    return {ok:true};
   });
 };
