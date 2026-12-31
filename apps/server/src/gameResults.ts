@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, redis } from "./db/clients.js";
 import type { Handoff } from "./services/roomService.js";
+import { lockGamingRankings, updateGamingRankings } from './gamingRankings.js';
 
 export type ResultInput={sessionId:string;gameId:string;roomCode:string;startedAt:string;endedAt:string;status:"completed";players:Array<{userId:string;score:number;rank:number;winner:boolean}>};
 export class ResultError extends Error {constructor(readonly code:string){super(code);}}
@@ -24,6 +25,7 @@ export async function recordMatchStart(handoff:Handoff,existingClient?:PoolClien
 
 export async function recordMatchResult(input:ResultInput,serverId:string,existingClient?:PoolClient){const canonical={...input,players:[...input.players].sort((a,b)=>a.userId.localeCompare(b.userId))};const digest=createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
  const client=existingClient??await pool.connect();try{if(!existingClient)await client.query("BEGIN");
+  await lockGamingRankings(client);
   const found=await client.query("SELECT game_id,room_code,server_id,mode,status,result_digest,started_at FROM game_matches WHERE id=$1 FOR UPDATE",[input.sessionId]);const match=found.rows[0];
   if(!match)throw new ResultError("MATCH_NOT_FOUND");
   if(match.game_id!==input.gameId||match.room_code!==input.roomCode||match.server_id!==serverId)throw new ResultError("MATCH_MISMATCH");
@@ -41,7 +43,10 @@ export async function recordMatchResult(input:ResultInput,serverId:string,existi
   const winners=canonical.players.filter(player=>player.winner);
   if(canonical.players.some(player=>player.rank>submitted.size||player.winner&&player.rank!==1)||winners.length>1&&(match.game_id!=="tankwars"||match.mode!=="team"))throw new ResultError("INVALID_RANKING");
   for(const player of canonical.players)await client.query("UPDATE game_match_participants SET score=$3,rank=$4,winner=$5 WHERE match_id=$1 AND user_id=$2",[input.sessionId,player.userId,player.score,player.rank,player.winner]);
-  await client.query("UPDATE game_matches SET status='completed',ended_at=$2,result_digest=$3 WHERE id=$1",[input.sessionId,input.endedAt,digest]);
+  await client.query(`UPDATE game_matches SET status='completed',ended_at=$2,result_digest=$3,
+    ranking_order=nextval('gaming_result_order'),result_player_count=$4,result_has_winner=$5 WHERE id=$1`,
+  [input.sessionId,input.endedAt,digest,submitted.size,winners.length>0]);
+  await updateGamingRankings(client, { chessMatch: input.gameId === 'chess' ? input.sessionId : undefined });
   if(!existingClient)await client.query("COMMIT");return {idempotent:false};
  }catch(error){if(!existingClient)await client.query("ROLLBACK");throw error;}finally{if(!existingClient)client.release();}}
 

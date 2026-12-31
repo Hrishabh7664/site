@@ -5,6 +5,7 @@ import {guildMaster} from './adminSecurity.js';
 import {audit,transaction} from './adminRoutes.js';
 import {gameList,closeWaitingRoom} from './services/roomService.js';
 import {autoJoinDefaults,invalidateAcademicMemberships} from './services/communityService.js';
+import {lockGamingRankings,updateGamingRankings} from './gamingRankings.js';
 
 const uuid=z.string().uuid(),reason=z.string().trim().min(10).max(1000);
 const fail=(reply:FastifyReply,status:number,code:string)=>reply.code(status).send({error:{code}});
@@ -36,9 +37,11 @@ export const adminOperations:FastifyPluginAsync=async(app:FastifyInstance)=>{
       WHERE g.game_id=$1 AND g.status='completed' AND e.match_id IS NULL GROUP BY p.user_id,u.visible_name ORDER BY wins DESC,score DESC LIMIT 100`,[gameId.data]);return {items:found.rows};});
   app.post('/matches/:id/exclusion',async(request,reply)=>{
     const id=uuid.safeParse((request.params as {id:string}).id),body=z.object({excluded:z.boolean(),reason,confirm:z.literal('UPDATE')}).strict().safeParse(request.body);if(!id.success||!body.success)return fail(reply,400,'INVALID_INPUT');
-    const done=await transaction(async client=>{const match=await client.query('SELECT id FROM game_matches WHERE id=$1',[id.data]);if(!match.rowCount)return false;
+    const done=await transaction(async client=>{await lockGamingRankings(client);const match=await client.query('SELECT game_id,status FROM game_matches WHERE id=$1',[id.data]);if(!match.rowCount)return false;
       if(body.data.excluded)await client.query('INSERT INTO leaderboard_exclusions(match_id,reason,created_by) VALUES($1,$2,$3) ON CONFLICT(match_id) DO UPDATE SET reason=excluded.reason,created_by=excluded.created_by,created_at=now()',[id.data,body.data.reason,actor(request)]);
-      else await client.query('DELETE FROM leaderboard_exclusions WHERE match_id=$1',[id.data]);await audit(client,actor(request),body.data.excluded?'leaderboard_exclude':'leaderboard_restore','match',id.data,body.data.reason);return true;});return done?{ok:true}:fail(reply,404,'MATCH_NOT_FOUND');
+      else await client.query('DELETE FROM leaderboard_exclusions WHERE match_id=$1',[id.data]);
+      await updateGamingRankings(client,{replayChess:match.rows[0].game_id==='chess'&&match.rows[0].status==='completed'});
+      await audit(client,actor(request),body.data.excluded?'leaderboard_exclude':'leaderboard_restore','match',id.data,body.data.reason);return true;});return done?{ok:true}:fail(reply,404,'MATCH_NOT_FOUND');
   });
   app.get('/communities',async()=>{const found=await pool.query(`SELECT c.id,c.slug,c.name,c.description,c.type,c.visibility,c.rules,c.archived_at AS "archivedAt",count(m.id)::int AS members
     FROM communities c LEFT JOIN community_memberships m ON m.community_id=c.id GROUP BY c.id ORDER BY c.type,c.name LIMIT 200`);return {items:found.rows};});

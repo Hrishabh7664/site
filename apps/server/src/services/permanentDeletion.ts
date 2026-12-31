@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { bannedEmailDigest, lockRegistrationEmail } from './deletedAccountBans.js';
 import { enqueueMediaDeletion } from './mediaCleanup.js';
+import { lockGamingRankings, updateGamingRankings } from '../gamingRankings.js';
 
 export const deletionReasons = ['privacy_request','policy_violation','duplicate','erroneous_upload','other_moderation'] as const;
 
@@ -63,6 +64,7 @@ export async function deleteAccount(client: PoolClient, id: string) {
   const initial = await client.query('SELECT email FROM users WHERE id=$1',[id]);
   if (!initial.rowCount) return 'missing';
   if (initial.rows[0].email) await lockRegistrationEmail(client,initial.rows[0].email);
+  await lockGamingRankings(client);
   const found = await client.query('SELECT email,role,banned_at FROM users WHERE id=$1 FOR UPDATE',[id]);
   const user = found.rows[0];
   if (!user) return 'missing';
@@ -96,6 +98,8 @@ export async function deleteAccount(client: PoolClient, id: string) {
   await client.query('DELETE FROM notifications WHERE actor_id=$1',[id]);
   await client.query(`UPDATE admin_audit SET reason='Account deleted',details='{}'
     WHERE (target_type='user' AND target_id=$1::text) OR details->>'userId'=$1::text`,[id]);
+  const ranked = await client.query('SELECT DISTINCT game_id FROM gaming_ranked_results WHERE user_id=$1',[id]);
   await client.query('DELETE FROM users WHERE id=$1',[id]);
+  if (ranked.rowCount) await updateGamingRankings(client,{replayChess:ranked.rows.some(row=>row.game_id==='chess')});
   return 'deleted';
 }

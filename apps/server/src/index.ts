@@ -22,6 +22,7 @@ import { techHubRoutes } from "./techHub.js";
 import { notificationRoutes, setNotificationIO } from "./notifications.js";
 import { drainMediaCleanup } from "./services/mediaCleanup.js";
 import { recordAbandonedMatch, recordMatchResult, ResultError, interruptFailedMatches } from "./gameResults.js";
+import { gamingRankingRoutes } from './gamingRankings.js';
 import { Server } from "socket.io";
 import { z } from "zod";
 import { pool, redis } from "./db/clients.js";
@@ -56,6 +57,7 @@ function failure(error:unknown,reply:any){const m=error instanceof Error?error.m
 const createSchema=z.object({gameId:z.string(),map:z.string().min(1).max(40),mode:z.string().min(1).max(24),visibility:z.enum(["public","private"]),maxPlayers:z.number().int().min(1).max(40)});
 app.get("/api/health",async(_req,reply)=>{let r=false,d=false; try{await redis.ping();r=true;}catch{} try{await pool.query("SELECT 1");d=true;}catch{} return reply.code(r&&d?200:503).send({ok:r&&d,redis:r,db:d});});
 app.get("/api/games",async()=>availableGames());
+gamingRankingRoutes(app);
 app.get("/api/me",async(req,reply)=>{const account=await session(app,req);return account??reply.code(401).send({error:{code:"UNAUTHORIZED",message:"Please sign in again."}});});
 app.get('/api/chess/current',auth,async(req:AuthRequest)=>{
   const code=await redis.get(`userRoom:${req.player.id}`);

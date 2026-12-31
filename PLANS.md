@@ -2,23 +2,22 @@
 
 ## Current phase and acceptance gate
 
-**Current phase:** Phase 3 arcade on `feat/phase2-social`. Phase 2 social and unified authentication remain in place. Four game simulations and clients, server-only result persistence, two routed game instances and match history are implemented locally. Short load tests, desktop/mobile smoke tests and fixture-backed browser launches pass; live authenticated browser gameplay and sustained load remain open. See [Phase 3 status](docs/phase3-arcade.md), [measured load report](docs/phase3-load-report.md) and [ADR-006](docs/adr/006-authoritative-arcade.md).
+**Current phase:** Phase 4, competitive play and campus engagement. Guild has four authoritative multiplayer games, trusted match history, a Guild Master portal, social feeds and messaging. The audit found tournament scheduling and enrollment, self-reported SGPA, existing flair fields and a private Tech Club. These features are the starting point for the Phase 4 changes.
 
 ## Ordered work
 
-1. Shared authoritative game server foundation and routing.
-2. Slither migration and gameplay verification.
-3. Paper.io style territory game.
-4. Chess.
-5. Tanks.
-6. Trusted results, history and multi-instance coordination.
-7. Load testing and optimization, then acceptance verification.
+1. Add [Arcade rankings and Chess Elo](docs/gaming-rankings.md) to trusted match records.
+2. Extend tournament enrollment into scoped competitions, scheduling and authoritative single-elimination brackets.
+3. Add verified academic records with consent and official rankings.
+4. Add community reputation and centrally managed achievements.
+5. Complete Guild Master authorization, moderation and the public-read Tech Club permissions.
+6. Add message requests, discovery protections and homepage engagement.
+7. Verify migration, API and authenticated desktop/mobile behavior for each milestone before releasing it.
 
 ## Out of scope this session
 
-- Leaderboards and tournaments.
-- Tournament behavior and Phase 4 work.
-- Public deployment and production admission of unverified historical accounts.
+- Phase 5.
+- College records and any external authorization needed to validate them.
 
 ## Decision log
 

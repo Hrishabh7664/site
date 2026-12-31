@@ -120,6 +120,17 @@ test('verified desktop and mobile players play both controls, reconnect, promote
     await result(page).getByRole('button',{name:'Return to Arcade'}).click();
     await result(phone).getByRole('button',{name:'Return to Arcade'}).tap();
 
+    for(const client of [page,phone]) {
+      await client.getByRole('button',{name:/^rankings$/i}).click();
+      const rankings=client.getByRole('dialog',{name:'Arcade rankings'});
+      await rankings.getByLabel('Game').selectOption('chess');
+      await expect(rankings.getByRole('cell',{name:'1216',exact:true})).toBeVisible();
+      await expect(rankings.getByRole('cell',{name:'1184',exact:true})).toBeVisible();
+      await rankings.getByLabel('Players').selectOption('friends');
+      await expect(rankings.getByRole('row')).toHaveCount(2);
+      await rankings.getByRole('button',{name:'Close rankings'}).click();
+    }
+
     const leftBlitz=await createBlitz();
     const openRapid=async(p:Page)=>{
       await p.getByRole('button',{name:/^quick match$/i}).first().click();

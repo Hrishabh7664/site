@@ -97,6 +97,7 @@ services:
       COLLEGE_EMAIL_DOMAINS: tsdcem.ac.in
       JWT_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
       TEST_API_BASE: http://gateway
+      GAME_INTERNAL_SECRET: ${GUILD_TEST_SECRET:?Run scripts/run-compose-tests.mjs}
       TEST_MAILPIT_BASE: http://mailpit:8025
       TEST_COLLEGE_DOMAIN: tsdcem.ac.in
       TEST_GUILD_MASTER_PASSWORD: ${GUILD_TEST_ADMIN_PASSWORD:?Run scripts/run-compose-tests.mjs}

@@ -17,10 +17,10 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 | Tech Hub | verified locally | `apps/server/src/techHub.ts`, `apps/server/migrations/0014_tech_hub.sql`, `apps/web/src/components/tech/` |
 | Friendships | verified locally | `apps/server/src/socialGraph.ts`, `apps/server/migrations/0009_social_graph.sql`, `apps/web/src/components/friends/` |
 | Conversations | verified locally | `apps/server/src/messaging.ts`, `apps/server/migrations/0010_messaging.sql`, `apps/web/src/components/messages/` |
-| Leaderboards | provisional | Match history is implemented; aggregated rankings remain pending |
+| Gaming leaderboards | implemented | [Guild Arcade rankings](docs/gaming-rankings.md), trusted result aggregation and persisted Chess Elo |
 | Gaming lobby | verified | `apps/server/src/index.ts`, `apps/server/src/services/roomService.ts` |
 | Dedicated game server | verified locally for four game transports and simulations, two routed instances, and transactional result persistence | `apps/game-server/src/`, `apps/server/src/gameResults.ts`, `apps/server/migrations/0018_game_matches.sql` |
-| Tournaments | provisional | Described in `README.md`; no tournament route, table, or module found |
+| Tournaments | partial | Guild Master scheduling and student enrollment exist. Brackets and trusted advancement are pending |
 
 ## Runtime and dependency direction
 
@@ -45,9 +45,9 @@ The lobby coordinates rooms, readiness and handoff. Room admission checks the st
 
 ## Result trust and tournament isolation
 
-**verified:** `/api/session/result` rejects browser submissions with HTTP 403. The game server computes results and submits them through the authenticated internal API. PostgreSQL stores match and participant rows transactionally with a digest for idempotency. `/api/matches` returns a student's own history. Aggregated leaderboards and production failure benchmarks remain pending.
+**verified:** `/api/session/result` rejects browser submissions with HTTP 403. The game server computes results and submits them through the authenticated internal API. PostgreSQL stores match and participant rows transactionally with a digest for idempotency. `/api/matches` returns a student's own history. The Arcade rankings reuse completed results and update persisted Chess Elo within the result transaction.
 
-Tournament isolation from the implemented social modules is **provisional** because there is no tournament module. Do not infer winner-advance, admin gates, or a tournament trust model from README plans.
+The current tournament routes support scheduling and enrollment. Bracket progression and its connection to trusted results are future milestones.
 
 ## Data ownership and migrations
 

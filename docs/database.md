@@ -23,3 +23,7 @@ Phase 2 adds `0007_social_posts.sql` for posts, anonymous author mappings, polls
 `0016_media_cleanup.sql` adds durable object-deletion jobs. It does not modify stored media or account rows.
 
 On December 23, 2026, an empty scratch database applied all seven migrations and produced `users`, `user_sessions`, `auth_challenges`, `communities`, and `community_memberships`. Re-running the migration image against the existing database was a no-op; its 26 accounts and six existing migration records remained. No volume was reset.
+
+## Arcade ranking data
+
+Migration `0033_gaming_rankings` adds the trusted-result view, a result revision and persisted Chess Elo. See [database and caching behavior](gaming-rankings.md#database-and-caching).

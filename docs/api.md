@@ -25,3 +25,7 @@ See [college-corner.md](college-corner.md) for representative permissions and of
 See [discovery.md](discovery.md) for opt-in matching and privacy rules.
 See [tech-hub.md](tech-hub.md) for technical formats and scoped club administration.
 See [notifications.md](notifications.md) for notification types, preferences, and socket events.
+
+## Arcade rankings
+
+`GET /api/leaderboards/gaming` returns the authenticated student's eligible view of trusted Arcade results. See the [filters, pagination and privacy contract](gaming-rankings.md#api-and-access).
