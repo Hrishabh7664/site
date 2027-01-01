@@ -6,7 +6,7 @@ Install Docker with current Compose v2 and Node.js 22. Start the watch stack in 
 docker compose --env-file .env.example -p guild-dev -f docker-compose.yml -f compose.development.yml up -d --build --wait
 ```
 
-Open <http://localhost:8180> and use <http://localhost:8125> for Mailpit. Vite watches web and Slither sources. The API and both game workers restart when their source files change. Rebuild after changing a package manifest or adding a migration. The local primary project uses its existing `.env` and remains available at <http://localhost:8080>.
+Open <http://localhost:8180> and use <http://localhost:8125> for Mailpit. Vite watches web and Slither sources. The API and both game workers restart when their source files change. The watch stack polls bind-mounted files to detect changes on Docker Desktop for Windows. Rebuild after changing a package manifest or adding a migration. The local primary project uses its existing `.env` and remains available at <http://localhost:8080>.
 
 Set `GUILD_DEV_SEED_PASSWORD` in your terminal to a password of at least 16 characters, then run `node scripts/seed-development.mjs`. The script creates two disposable `guild.test` students through registration and Mailpit verification and prints their addresses. Sign in using the password you set. This intentionally uses local synthetic addresses and writes to the development project.
 

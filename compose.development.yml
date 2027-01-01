@@ -41,6 +41,8 @@ services:
       target: build
     command: ["npm", "run", "dev"]
     environment:
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "500"
       PUBLIC_URL: http://localhost:8180
       COLLEGE_EMAIL_DOMAINS: guild.test
       EMAIL_PROVIDER: mailpit
@@ -57,11 +59,15 @@ services:
   game-server:
     <<: *game-dev
     environment:
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "500"
       REDIS_URL: redis://redis:6379
       GAME_INTERNAL_SECRET: development-only-game-internal-secret-change-me
   game-server-2:
     <<: *game-dev
     environment:
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "500"
       REDIS_URL: redis://redis:6379
       GAME_INTERNAL_SECRET: development-only-game-internal-secret-change-me
   migrate:
