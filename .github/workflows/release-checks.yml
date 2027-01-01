@@ -65,8 +65,8 @@ jobs:
       matrix:
         include:
           - { name: web, context: ., dockerfile: apps/web/Dockerfile, target: production }
-          - { name: api, context: apps/server, dockerfile: apps/server/Dockerfile, target: runtime }
-          - { name: game, context: apps/game-server, dockerfile: apps/game-server/Dockerfile, target: runtime }
+          - { name: api, context: apps/server, dockerfile: apps/server/Dockerfile, target: production }
+          - { name: game, context: apps/game-server, dockerfile: apps/game-server/Dockerfile, target: production }
           - { name: gateway, context: infra/nginx, dockerfile: infra/nginx/Dockerfile, target: '' }
     runs-on: ubuntu-latest
     timeout-minutes: 12

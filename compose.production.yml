@@ -10,13 +10,13 @@ x-app: &app
 
 x-server-build: &server-build
   context: ./apps/server
-  target: runtime
+  target: production
 
 x-game: &game
   <<: *app
   build:
     context: ./apps/game-server
-    target: runtime
+    target: production
   depends_on:
     server:
       condition: service_healthy

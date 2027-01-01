@@ -37,6 +37,9 @@ try {
   for (const service of ['gateway', 'web', 'server', 'game-server', 'game-server-2']) {
     assert.notEqual(exec(service, 'id', '-u'), '0', `${service} must run as non-root`);
   }
+  for (const service of ['server', 'game-server']) {
+    exec(service, 'sh', '-c', 'if command -v npm >/dev/null; then exit 1; fi');
+  }
   exec('server', 'test', '-w', '/app/uploads');
   assert.equal(exec('server', 'node', '-e', `
     const { spawnSync } = require('node:child_process');
