@@ -34,16 +34,12 @@ test('verified desktop and mobile players play both controls, reconnect, promote
   test.setTimeout(85000);
   const mobileContext=await browser.newContext({baseURL,viewport:{width:390,height:720},isMobile:true,hasTouch:true});
   const phone=await mobileContext.newPage();
-  let droppedInitialHandoff = false;
-  await phone.routeWebSocket(url => url.pathname === '/socket.io/', route => {
-    const server = route.connectToServer();
-    server.onMessage(message => {
-      if (!droppedInitialHandoff && typeof message === 'string' && message.startsWith('42["match:starting",')) {
-        droppedInitialHandoff = true;
-        return;
-      }
-      route.send(message);
-    });
+  let lobbyAvailable = false;
+  const isLobbyTransport = (url: URL) => url.pathname === '/socket.io/' || url.pathname === '/socket.io';
+  await phone.route(isLobbyTransport, route => lobbyAvailable ? route.continue() : route.abort());
+  await phone.routeWebSocket(isLobbyTransport, route => {
+    if (lobbyAvailable) route.connectToServer();
+    else void route.close();
   });
   try {
     const [a,b]=await Promise.all([account(request),account(request)]);
@@ -65,10 +61,15 @@ test('verified desktop and mobile players play both controls, reconnect, promote
     await phone.getByLabel(/6-character room code/i).fill(code);
     await phone.getByRole('button',{name:/^join room$/i}).click();
     await ready(phone).getByRole('button',{name:"I'm ready"}).tap();
+    const recoveredHandoff = phone.waitForResponse(async response =>
+      new URL(response.url()).pathname === '/api/chess/current' && response.ok() &&
+      (await response.json()).handoff?.roomCode === code,
+    );
     await ready(page).getByRole('button',{name:'Start match',exact:true}).click();
     await expect(board(page)).toHaveAttribute('data-orientation','w');
-    await expect.poll(() => droppedInitialHandoff).toBe(true);
+    await recoveredHandoff;
     await expect(board(phone)).toHaveAttribute('data-orientation','b');
+    lobbyAvailable = true;
     await dimensions(page);
     await dimensions(phone);
     await phone.getByRole('button',{name:'Flip board'}).tap();
