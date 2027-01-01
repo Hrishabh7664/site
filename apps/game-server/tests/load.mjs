@@ -7,9 +7,11 @@ import { Redis } from 'ioredis';
 
 const gameId=process.env.LOAD_GAME??'slither',roomCount=Number(process.env.LOAD_ROOMS??1),playersPerRoom=40,durationMs=Number(process.env.LOAD_DURATION_MS??4000);
 if(!['slither','paperio'].includes(gameId)||!Number.isInteger(roomCount)||roomCount<1||roomCount>20)throw new Error('Use LOAD_GAME=slither|paperio and LOAD_ROOMS=1..20');
-const id='load-'+randomUUID().slice(0,16),secret='load-test-secret-with-at-least-thirty-two-characters',port=33000+Math.floor(Math.random()*1000),redis=new Redis(process.env.REDIS_URL??'redis://redis:6379');
+const id='load-'+randomUUID().slice(0,16),secret='load-test-secret-with-at-least-thirty-two-characters',port=Number(process.env.LOAD_PORT??33000+Math.floor(Math.random()*1000)),redis=new Redis(process.env.REDIS_URL??'redis://redis:6379');
 const handoffs=[],tokens=new Map(),clients=[],latencies=[];let receivedBytes=0,snapshotCount=0,connectErrors=0,child,inputTimer;
 const apiBase = process.env.LOAD_API_BASE;
+const feedToken = process.env.LOAD_API_TOKEN;
+const probePath = feedToken ? '/api/posts?sort=recent&limit=20' : '/api/games';
 async function sampleApi(durationMs) {
   const timings = [];
   let failures = 0;
@@ -18,7 +20,10 @@ async function sampleApi(durationMs) {
   do {
     const started = performance.now();
     try {
-      const response = await fetch(new URL('/api/games', apiBase), { signal: AbortSignal.timeout(2000) });
+      const response = await fetch(new URL(probePath, apiBase), {
+        headers: feedToken ? { authorization: `Bearer ${feedToken}` } : {},
+        signal: AbortSignal.timeout(2000),
+      });
       await response.arrayBuffer();
       if (response.ok) timings.push(performance.now() - started);
       else failures++;
@@ -57,7 +62,9 @@ function steeringAngle(client){
 }
 try{
   const apiBaseline = await sampleApi(3000);
-  child=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),GAME_SERVER_ID:id,GAME_SOCKET_PATH:'/game/socket.io',GAME_ROOM_CAPACITY:String(roomCount),GAME_INTERNAL_SECRET:secret,BACKEND_INTERNAL_URL:`http://127.0.0.1:${backendPort}`},stdio:'ignore'});
+  const childEnv = { ...process.env };
+  delete childEnv.LOAD_API_TOKEN;
+  child=spawn(process.execPath,['dist/index.js'],{env:{...childEnv,PORT:String(port),GAME_SERVER_ID:id,GAME_SOCKET_PATH:'/game/socket.io',GAME_ROOM_CAPACITY:String(roomCount),GAME_INTERNAL_SECRET:secret,BACKEND_INTERNAL_URL:`http://127.0.0.1:${backendPort}`},stdio:'ignore'});
   let healthy=false;for(let i=0;i<100;i++){try{if((await fetch(`http://127.0.0.1:${port}/health`)).ok){healthy=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,100));}if(!healthy)throw new Error('game server did not start');
   const registration=JSON.parse(await redis.get(`gameserver:instance:${id}`));for(const handoff of handoffs)await redis.set(`game:session:${handoff.sessionId}:owner`,`${id}:${registration.bootId}`,'EX',120);
   const setupStart=Date.now();const settled=await Promise.allSettled([...tokens.entries()].map(([token,entry])=>connect(token,entry.handoff.sessionId,entry.index)));
@@ -76,6 +83,6 @@ try{
   const roomsStillRunning=after.rooms,roomMetrics=after.roomMetrics;const ticks=roomMetrics.reduce((sum,room)=>sum+room.ticks,0),missedTicks=roomMetrics.reduce((sum,room)=>sum+room.missedTicks,0),snapshotBytes=roomMetrics.reduce((sum,room)=>sum+room.snapshotBytes,0),snapshotSent=roomMetrics.reduce((sum,room)=>sum+room.snapshotCount,0);
   const cpuMs=(after.cpuMicroseconds.user+after.cpuMicroseconds.system-before.cpuMicroseconds.user-before.cpuMicroseconds.system)/1000;
   const result={gameId,roomsRequested:roomCount,playersRequested:roomCount*playersPerRoom,connected,roomsStillRunning,setupMs,measuredMs:elapsedMs,host:{cpuModel:cpus()[0]?.model,cpuCount:cpus().length,totalMemoryBytes:totalmem(),cgroupCpuMax:await cgroup('/sys/fs/cgroup/cpu.max'),cgroupMemoryMax:await cgroup('/sys/fs/cgroup/memory.max')},cpuPercentOfOneCore:Math.round(cpuMs/elapsedMs*10000)/100,rssMiB:Math.round(after.rssBytes/1048576),eventLoopLagP99Ms:Math.round(after.eventLoopLagP99Ms*100)/100,ticks,missedTicks,maxTickMs:Math.round(Math.max(0,...roomMetrics.map(room=>room.maxTickMs))*100)/100,tickP95Ms:Math.round(Math.max(0,...roomMetrics.map(room=>room.tickP95Ms))*100)/100,meanTickMs:Math.round(roomMetrics.reduce((sum,room)=>sum+room.sumTickMs,0)/Math.max(1,ticks)*100)/100,snapshotSent,meanSnapshotBytes:Math.round(snapshotBytes/Math.max(1,snapshotSent)),maxSnapshotBytes:Math.max(0,...roomMetrics.map(room=>room.maxSnapshotBytes)),receivedMiB:Math.round((receivedBytes-bytesBefore)/1048576*100)/100,bandwidthMbps:Math.round((receivedBytes-bytesBefore)*8/elapsedMs/1000*100)/100,clientSnapshots:snapshotCount-snapshotsBefore,latencyP50Ms:percentile(latencies.slice(latencyBefore),.5),latencyP95Ms:percentile(latencies.slice(latencyBefore),.95),reconnect,connectErrors,...(gameId==='slither'?{lastObservedAlive:first.alive}:{})};
-  console.log(JSON.stringify({ ...result, apiBaseline, apiDuringLoad }));if(roomsStillRunning!==roomCount||missedTicks>ticks*.05||!reconnect||apiDuringLoad.failures>0)process.exitCode=1;
+  console.log(JSON.stringify({ ...result, probePath, apiBaseline, apiDuringLoad }));if(roomsStillRunning!==roomCount||missedTicks>ticks*.05||!reconnect||apiDuringLoad.failures>0)process.exitCode=1;
 }catch(error){console.error(JSON.stringify({gameId,roomsRequested:roomCount,error:error.message}));process.exitCode=1;
 }finally{clearInterval(inputTimer);for(const client of clients)client.ws.close();child?.kill('SIGKILL');backend.close();await redis.del(`gameserver:instance:${id}`,...handoffs.flatMap(handoff=>[`game:session:${handoff.sessionId}:owner`,`game:pending-result:${handoff.sessionId}`]));redis.disconnect();}

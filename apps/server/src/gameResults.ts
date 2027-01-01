@@ -61,10 +61,14 @@ export async function interruptFailedMatches(){const matches=await pool.query("S
       local room=cjson.decode(raw)
       if room.sessionId==ARGV[1] then
         redis.call('DEL',KEYS[3],KEYS[4])
+        redis.call('SREM','game:'..room.gameId..':rooms',room.code)
+        redis.call('SREM','quickmatch:'..room.gameId,room.code)
+        redis.call('ZREM','lobby:empty-deadlines',room.code)
         for _,p in ipairs(room.players) do
           local key='userRoom:'..p.id
           if redis.call('GET',key)==room.code then redis.call('DEL',key) end
         end
+        redis.call('PUBLISH','guild:room-closed',cjson.encode({code=room.code,gameId=room.gameId,reason='interrupted'}))
       end
     end
     redis.call('DEL',KEYS[1],KEYS[2])

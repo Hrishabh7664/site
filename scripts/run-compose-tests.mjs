@@ -6,8 +6,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const [suite, ...args] = process.argv.slice(2);
-if (!['api', 'browser', 'game', 'arcade', 'load'].includes(suite) || (['game', 'arcade', 'load'].includes(suite) && args.length)) {
-  console.error('Usage: node scripts/run-compose-tests.mjs api|browser|game|arcade|load [test selectors]');
+const loadArgs = suite === 'load' && args.length > 0;
+const validLoad = args.length === 3 && ['slither', 'paperio'].includes(args[0])
+  && /^(?:[1-9]|1[0-9]|20)$/.test(args[1])
+  && /^\d+$/.test(args[2]) && Number(args[2]) >= 1000 && Number(args[2]) <= 60000;
+if (!['api', 'browser', 'game', 'arcade', 'load'].includes(suite) ||
+    (['game', 'arcade'].includes(suite) && args.length) || (loadArgs && !validLoad)) {
+  console.error('Usage: node scripts/run-compose-tests.mjs api|browser|game|arcade [selectors], or load [slither|paperio rooms duration-ms]');
   process.exit(2);
 }
 
@@ -126,17 +131,47 @@ try {
   } else if (suite === 'load') {
     await start();
     await docker(['build', 'test-game']);
-    for (const game of ['slither', 'paperio']) {
-      for (const rooms of ['1', '5', '10', '20']) {
+    const output = await runTestApi(['test-api', 'node', 'tests/isolatedSuite.mjs', '--browser-fixtures'], { capture: true });
+    const fixtures = JSON.parse(output.split(/\r?\n/).at(-1));
+    const login = await fetch((await port('gateway', '80')) + '/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: fixtures.TEST_PROFILE_EMAIL, password: fixtures.TEST_PROFILE_PASSWORD }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!login.ok) throw Error('Could not start authenticated feed probe');
+    env.LOAD_API_TOKEN = (await login.json()).token;
+    for (const game of loadArgs ? [args[0]] : ['slither', 'paperio']) {
+      for (const rooms of loadArgs ? [args[1]] : ['1', '5', '10', '20']) {
         checkInterrupted();
         try {
+          const duration = loadArgs ? args[2] : rooms === '1' ? 30000 : 12000;
           await docker(['run', '--rm', '--no-deps', '-T', '-e', `LOAD_GAME=${game}`,
-            '-e', `LOAD_ROOMS=${rooms}`, '-e', 'LOAD_DURATION_MS=12000', '-e',
-            'LOAD_API_BASE=http://gateway', 'test-game', 'node', 'tests/load.mjs']);
+            '-e', `LOAD_ROOMS=${rooms}`, '-e', `LOAD_DURATION_MS=${duration}`, '-e',
+            'LOAD_API_BASE=http://gateway', '-e', 'LOAD_API_TOKEN', 'test-game', 'node', 'tests/load.mjs']);
         } catch (error) {
           console.error(`${game} ${rooms} rooms: ${error.message}`);
           process.exitCode = 1;
         }
+      }
+    }
+    for (const game of loadArgs ? [] : ['slither', 'paperio']) {
+      checkInterrupted();
+      try {
+        console.log(`Two-instance benchmark for ${game}`);
+        await docker(['run', '--rm', '--no-deps', '-T', '-e', `LOAD_GAME=${game}`,
+          '-e', 'LOAD_ROOMS=1', '-e', 'LOAD_DURATION_MS=12000', '-e', 'LOAD_API_BASE=http://gateway',
+          '-e', 'LOAD_API_TOKEN',
+          'test-game', 'sh', '-c', [
+            'LOAD_PORT=33181 node tests/load.mjs & first=$!',
+            'LOAD_PORT=33182 node tests/load.mjs & second=$!',
+            'first_status=0; wait "$first" || first_status=$?',
+            'second_status=0; wait "$second" || second_status=$?',
+            'test "$first_status" -eq 0 && test "$second_status" -eq 0',
+          ].join('\n')]);
+      } catch (error) {
+        console.error(`${game} two instances: ${error.message}`);
+        process.exitCode = 1;
       }
     }
   } else if (suite === 'arcade') {
