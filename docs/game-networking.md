@@ -1,6 +1,6 @@
 # Arcade networking contract
 
-Slither, Territory Trails, Campus Chess and Campus Tanks share the same game-server process and admission protocol. The `site` Compose project runs two instances of this server. Each active room has one owner. See [measured load results](phase3-load-report.md) for short 40-player-room tests and their limits.
+Slither, Territory Trails, Campus Chess and Campus Tanks share the same game-server process and admission protocol. The `site` Compose project runs two instances of this server. Each active room has one owner. See the [Phase 5 benchmark](phase5-production-readiness.md#multiplayer-benchmark) for current 40-client measurements and their limits.
 
 ## Ownership and admission
 
@@ -19,6 +19,8 @@ Slither ticks at 30 Hz independent of browser rendering. Food, movement, growth,
 Territory Trails ticks at 20 Hz with 10 Hz snapshots. The server uses typed arrays for cell ownership and trails. A flood fill handles one completed capture per tick to bound work. Snapshots send a full map at admission and only changed cells in 16 by 16 chunks thereafter. Movement, elimination, respawn, capture and score calculations stay on the server. The browser uses original canvas graphics and sends direction inputs only.
 
 Campus Chess uses chess.js to enforce legal moves, assigns colors from the admitted roster, and handles promotion, draw offers, resignation, and clocks on the server. Blitz gives each player three minutes and Rapid gives each player ten. Only the active clock runs. Reconnecting preserves the clock, and results include the selected time control. [chess.js](https://github.com/jhlywa/chess.js)
+
+A ready Chess guest can recover a missed match-start notification through the authenticated `GET /api/chess/current` endpoint. The lookup checks current membership and stops when the guest leaves the room or receives the handoff. The authoritative game server then sends the current board and clocks.
 
 Campus Tanks ticks at 30 Hz, advances contacts in four fixed substeps per tick, and sends 20 Hz snapshots. Two to eight players compete over three rounds on Dust, Scrapyard, Labyrinth or Iron Titan. The backend assigns new quick-match rooms a map from a Redis-backed shuffle bag. Each random cycle uses every map once and skips the previous map when a new cycle starts. Hosts can choose a specific map or Random when creating a room. The resolved map is part of the room, game handoff and match record. Bunker remains available to previously admitted sessions.
 

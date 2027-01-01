@@ -21,12 +21,12 @@ Students can download their own profile, academic status and consent, authored p
 Use provider point-in-time recovery and encrypted backups on the deployment network. An additional portable PostgreSQL backup can be made from an authorized backup host using a PostgreSQL client at least as recent as the database major version.
 
 ```sh
-pg_dump --dbname="$GUILD_BACKUP_DB" --format=custom --file=backups/guild.dump
+pg_dump --dbname=service=guild_backup --format=custom --file=backups/guild.dump
 pg_restore --list backups/guild.dump
-pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname="$GUILD_EMPTY_RESTORE_DB" backups/guild.dump
+pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname=service=guild_restore backups/guild.dump
 ```
 
-Set the connection parameters through the operator's secret tooling or PostgreSQL service files. The restore target must be a newly provisioned database accessible only to the restore operator. Restore the corresponding object snapshot into an isolated media location, verify row counts and migration journal, and test the application against the recovery copy before a cutover. Coordinate database and media capture with writes paused or provider snapshots aligned to a known recovery time. Keep the authentication challenge secret available securely across recovery so existing ban fingerprints still match. The local automated drill exercises a PostgreSQL backup, fresh restore, migration reapplication and a data sentinel. It does not measure managed backup recovery time, validate bucket restores or run on live data.
+Define `guild_backup` and `guild_restore` in the PostgreSQL client service file and supply passwords through the operator's secret tooling. Write backups to a restricted encrypted destination. The restore target must be a newly provisioned database accessible only to the restore operator. Restore the corresponding object snapshot into an isolated media location, verify row counts and migration journal, and test the application against the recovery copy before a cutover. Coordinate database and media capture with writes paused or provider snapshots aligned to a known recovery time. Keep the authentication challenge secret available securely across recovery so existing ban fingerprints still match. The local automated drill exercises a PostgreSQL backup, fresh restore, migration reapplication and a data sentinel. Measure managed recovery time and verify bucket restoration in an authorized deployment drill.
 
 ## Logs and metrics
 

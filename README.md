@@ -2,6 +2,8 @@
 
 > **A verified, college-exclusive digital campus combining Reddit-style forums, Discord-style real-time lobbies, browser-based multiplayer gaming, competitive leaderboards, anonymous confessions, interest-based social discovery, and an admin-monitored technical club.**
 
+For the current implementation, see [feature status](docs/FEATURE_STATUS.md), [local development](docs/development.md) and [Phase 5 production readiness](docs/phase5-production-readiness.md).
+
 ---
 
 ## Table of Contents

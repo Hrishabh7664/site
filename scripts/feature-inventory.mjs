@@ -13,13 +13,20 @@ for (const [index, migration] of migrations.entries()) {
   if (index) assert.ok(migration.when > migrations[index - 1].when);
 }
 
-const serverDir = 'apps/server/src';
-const routeFiles = readdirSync(serverDir).filter(name => name.endsWith('.ts')).sort();
+function sources(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = `${directory}/${entry.name}`;
+    return entry.isDirectory() ? sources(path) : entry.name.endsWith('.ts') ? [path] : [];
+  }).sort();
+}
+
+const backendSources = [...sources('apps/server/src'), ...sources('apps/game-server/src')];
 const methods = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options']);
 const routes = [];
 const events = [];
 const web = new Set();
-for (const path of [...routeFiles.map(name => `${serverDir}/${name}`), 'apps/game-server/src/index.ts', 'apps/web/src/App.tsx']) {
+const webRouteSources = ['apps/web/src/App.tsx', 'apps/web/src/components/admin/AdminApp.tsx'];
+for (const path of [...backendSources, ...webRouteSources]) {
   const source = ts.createSourceFile(path, read(path), ts.ScriptTarget.Latest, true,
     path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   function visit(node) {
@@ -39,7 +46,7 @@ for (const path of [...routeFiles.map(name => `${serverDir}/${name}`), 'apps/gam
         }
       }
     }
-    if (path.endsWith('App.tsx') && ts.isStringLiteralLike(node) && /^\/[a-z/-]*$/.test(node.text)) web.add(node.text);
+    if (webRouteSources.includes(path) && ts.isStringLiteralLike(node) && /^\/[a-z/-]*$/.test(node.text)) web.add(node.text);
     ts.forEachChild(node, visit);
   }
   visit(source);

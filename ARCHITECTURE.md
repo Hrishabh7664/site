@@ -28,6 +28,8 @@ Status labels describe evidence in this checkout; they are not roadmap promises.
 
 ## Runtime and dependency direction
 
+The [production operations guide](docs/production-operations.md) describes the deployment boundaries, private dependencies, room-owner routing, background work and telemetry. The [Phase 5 report](docs/phase5-production-readiness.md) records local verification and release limits.
+
 **verified:** The API composition root in `apps/server/src/index.ts` constructs Fastify and Socket.IO, registers routes and handlers, and uses `db/clients.ts` plus `services/roomService.ts`. The room service uses Redis directly. The web client keeps HTTP, Socket.IO, and lobby state in `apps/web/src/services/`; React pages and components consume those services. The separate game server runs Slither simulation and Socket.IO game traffic; the Slither browser renders server snapshots.
 
 There is no implemented Types → Config → Repo → Service → Runtime → UI stack or explicit provider seam. Database access is direct from the service and API composition root. The proposed provider seam and deeper layer boundaries are **provisional**. The enforced boundary check currently prevents direct source imports between the three app packages; it does not claim to validate an internal layer stack.

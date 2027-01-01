@@ -1,11 +1,11 @@
-# Phase 1 API
+# Guild API
 
 All account, profile, and community routes are under `/api`. Authenticated routes accept the access token in `Authorization: Bearer <token>`. The browser client also uses the rotating refresh cookie. See [auth.md](auth.md), [profiles.md](profiles.md), and [communities.md](communities.md) for access and privacy rules.
 
 | Area | Routes |
 | --- | --- |
 | Authentication | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/verification/confirm`, `/auth/verification/resend`, `/auth/recovery/request`, `/auth/recovery/complete`; `PATCH /auth/me` |
-| Profiles | `GET /profile/me`, `PATCH /profile/me`, `GET /profile/:userId`, `GET /profile/search?q=` |
+| Profiles | `GET /profile/me`, `PATCH /profile/me`, `GET /profile/:userId`, `GET /profile/search?q=`, `GET /profile/me/export` |
 | Communities | `GET /communities`, `POST /communities`, `GET /communities/:slug`, `POST /communities/:slug/join`, `POST /communities/:slug/leave`, `GET /communities/:slug/members`, `PATCH /communities/:slug`, `PATCH /communities/:slug/members/:userId`, `POST /communities/:slug/invite` |
 | Posts and comments | `GET/POST /posts`, `GET/PATCH/DELETE /posts/:id`, `PUT /posts/:id/vote`, `/posts/:id/save`, `/posts/:id/poll`, `/posts/:id/pin`, `POST /posts/:id/report`, `GET/POST /posts/:id/comments`, `PATCH/DELETE /comments/:id`, `PUT /comments/:id/vote` |
 | Media | `POST /media`, `GET/DELETE /media/:id` |
@@ -21,6 +21,14 @@ All account, profile, and community routes are under `/api`. Authenticated route
 | Notifications | `GET /notifications`, `/notifications/unread-count`, `/notifications/preferences`; `POST /notifications/:id/read`, `/notifications/read-all`; `PUT /notifications/preferences` |
 
 Validation failures and authorization failures return an `error` object with `code` and `message`. Integration tests in `apps/server/tests` exercise request bodies, authorization, and response shapes. The Socket.IO arcade handshake uses the same access token as the website.
+
+The API supplies an `X-Request-ID` response header for correlation. Include that ID when reporting a failed request. Production mutation requests with an unrelated browser origin return HTTP 403 and `FORBIDDEN_ORIGIN`. The gateway blocks `/api/internal/` routes. The public `GET /api/health/live` endpoint checks that the process responds, and `GET /api/health` returns HTTP 503 when a PostgreSQL or Redis probe fails.
+
+## Student data export
+
+`GET /api/profile/me/export` authenticates the caller and selects that account. The optional `section` query parameter accepts `profile`, `posts`, `comments` or `messages` and defaults to `profile`. The response is marked `private, no-store`.
+
+Responses contain `version: 1`, the selected `section` and `nextCursor`. The profile section includes `profile` and `academics`. Other sections return up to 100 `items`. If a response supplies a cursor, pass it as `after` for the same section. Messages include the student's own sent text and metadata. Attachment bytes, other participants' messages and moderation records are excluded.
 
 See [messaging.md](messaging.md) for message kinds, membership rules, and Socket.IO events.
 See [confessions.md](confessions.md) for anonymous response and ranking rules.
