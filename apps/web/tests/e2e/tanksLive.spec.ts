@@ -169,6 +169,7 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
   const [red,blue,otherHost,otherGuest,green,yellow,fullHost,...fullGuests]=sessions;
   const four=[otherHost,otherGuest,green,yellow], eight=[fullHost,...fullGuests];
   const latencies:number[]=[];
+  const turns=(a:number,b:number)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
   const call=async(player:typeof red,path:string,data?:object)=>{
     const options={headers:{Authorization:'Bearer '+player.token}};
     return data===undefined?request.get('/api'+path,options):request.post('/api'+path,{...options,data});
@@ -188,31 +189,47 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     return ready(player.page).locator('.code-box strong').innerText();
   }
   async function lineUpShot(round: number) {
-    // Use the same one-click control as a player. A straight opening lane exists on Dust.
-    for (let attempt=0;attempt<9;attempt++) {
+    const angularSpeed=2.22;
+    let leadMs=12;
+    for (let attempt=0;attempt<12;attempt++) {
+      const current=red.frames.latest();
+      if (current?.round===round&&current.roundWinner===red.user.id) return;
       await expect.poll(()=>red.frames.latest()?.phase).toBe('playing');
-      const deadline=performance.now()+4500;
+      const deadline=performance.now()+3300;
+      let fired: { angle: number; spin: number; previousShot: number } | undefined;
       while(performance.now()<deadline) {
         const value=red.frames.latest();
         const shooter=value?.players[0], target=value?.players[1];
-        if (value?.round===round&&shooter&&target) {
+        if (value?.round===round&&shooter?.ammo&&target) {
           const turn=Math.PI*2;
           const last=red.frames.previous()?.players[0];
-          if (!last) continue;
-          const delta=Math.atan2(Math.sin(shooter.angle-last.angle),Math.cos(shooter.angle-last.angle));
-          const spin=Math.sign(delta);
-          const ahead=(spin*(Math.atan2(target.y-shooter.y,target.x-shooter.x)-shooter.angle)+turn*2)%turn;
-          const delay=ahead/2.22*1000-(performance.now()-red.frames.received())-12;
-          if(delay>4&&delay<220) {
-            await red.page.waitForTimeout(delay);
-            await fire(red.page).evaluate(button=>(button as HTMLButtonElement).click());
+          const spin=last?Math.sign(turns(shooter.angle,last.angle)):0;
+          const angle=Math.atan2(target.y-shooter.y,target.x-shooter.x);
+          const ahead=(spin*(angle-shooter.angle)+turn*2)%turn;
+          const delay=ahead/angularSpeed*1000-(performance.now()-red.frames.received())-leadMs;
+          if(spin&&delay>6&&delay<220) {
+            const previousShot=Math.max(-1,...value.effects.filter(effect=>effect.kind==='fire'&&effect.color===shooter.color).map(effect=>effect.id));
+            fired={angle,spin,previousShot};
+            await fire(red.page).evaluate((button, delayMs)=>new Promise<void>(resolve=>{
+              setTimeout(()=>{(button as HTMLButtonElement).click();resolve();},delayMs);
+            }),delay);
             break;
           }
         }
         await red.page.waitForTimeout(14);
       }
+      if (!fired) continue;
+      const shotAim=fired;
+      const shot=()=>red.frames.latest()?.effects.find(effect=>effect.kind==='fire'&&effect.color===0&&effect.id>shotAim.previousShot);
+      await expect.poll(()=>shot()?.angle,{timeout:850,intervals:[15,35,70]}).toBeDefined();
+      const error=turns(shot()!.angle!,shotAim.angle);
+      if (Math.abs(error)>.037) {
+        // Correct the next shot using the server's angle and retry after a miss.
+        leadMs=Math.max(-100,Math.min(180,leadMs+shotAim.spin*error/angularSpeed*1000));
+        continue;
+      }
       try {
-        await expect.poll(()=>red.frames.latest()?.roundWinner,{timeout:2100,intervals:[25,50,100]}).toBe(red.user.id);
+        await expect.poll(()=>red.frames.latest()?.roundWinner,{timeout:1550,intervals:[25,50,100]}).toBe(red.user.id);
         return;
       } catch {
         const latest=red.frames.latest();
@@ -267,7 +284,6 @@ test('authenticated Tanks rooms run simultaneously with desktop clicks, mobile t
     const tapper=otherGuest, observer=otherHost;
     const grab=(watch:typeof red, player:typeof red)=>watch.frames.latest()?.players.find(tank=>tank.id===player.user.id);
     const before=grab(observer,tapper)!;
-    const turns=(a:number,b:number)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
     const angle=before.angle;
     await expect.poll(()=>turns(grab(observer,tapper)!.angle,angle),{intervals:[20],timeout:400}).toBeGreaterThan(.1);
     await fire(tapper.page).tap();
