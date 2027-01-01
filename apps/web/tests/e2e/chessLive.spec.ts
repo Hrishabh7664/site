@@ -34,6 +34,17 @@ test('verified desktop and mobile players play both controls, reconnect, promote
   test.setTimeout(85000);
   const mobileContext=await browser.newContext({baseURL,viewport:{width:390,height:720},isMobile:true,hasTouch:true});
   const phone=await mobileContext.newPage();
+  let droppedInitialHandoff = false;
+  await phone.routeWebSocket(url => url.pathname === '/socket.io/', route => {
+    const server = route.connectToServer();
+    server.onMessage(message => {
+      if (!droppedInitialHandoff && typeof message === 'string' && message.startsWith('42["match:starting",')) {
+        droppedInitialHandoff = true;
+        return;
+      }
+      route.send(message);
+    });
+  });
   try {
     const [a,b]=await Promise.all([account(request),account(request)]);
     await page.addInitScript(token=>localStorage.setItem('campus_session_token',token),a);
@@ -56,6 +67,7 @@ test('verified desktop and mobile players play both controls, reconnect, promote
     await ready(phone).getByRole('button',{name:"I'm ready"}).tap();
     await ready(page).getByRole('button',{name:'Start match',exact:true}).click();
     await expect(board(page)).toHaveAttribute('data-orientation','w');
+    await expect.poll(() => droppedInitialHandoff).toBe(true);
     await expect(board(phone)).toHaveAttribute('data-orientation','b');
     await dimensions(page);
     await dimensions(phone);

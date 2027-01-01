@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, AudioLines, ChevronDown, Gamepad2, LogOut, Plus, Radio, Sparkles, X } from "lucide-react";
 import { useLobbyStore } from "../../services/lobbyStore";
+import { api } from '../../services/api';
 import { connectSocket } from '../../services/socket';
 import type { Game, Room, RoomSummary } from "../../services/types";
 import FlairBadge from '../profile/FlairBadge';
@@ -27,6 +28,31 @@ export default function GamingLobby(){
  const gameMap=useMemo(()=>Object.fromEntries(games.map(g=>[g.id,g])),[games]);
  const notify=(message:string)=>{setToast(message);window.setTimeout(()=>setToast(""),3000);};
  useEffect(()=>{void store.initialize();},[store.initialize]);
+ const pendingChessCode = room?.gameId === 'chess' &&
+   room.players.some(player => player.id === user?.id && player.ready && !player.isHost)
+   ? room.code : undefined;
+ useEffect(() => {
+   if (!pendingChessCode) return;
+   let cancelled = false;
+   let timer: number | undefined;
+   async function recoverHandoff() {
+     const { handoff: current } = await api.currentChess(AbortSignal.timeout(3000))
+       .catch(() => ({ handoff: null }));
+     const lobby = useLobbyStore.getState();
+     if (cancelled || lobby.handoff || lobby.room?.code !== pendingChessCode) return;
+     if (current?.roomCode === pendingChessCode) {
+       useLobbyStore.setState({ handoff: current, room: null });
+       return;
+     }
+     timer = window.setTimeout(recoverHandoff, 1250);
+   }
+   // The authenticated handoff endpoint covers a notification missed by a ready guest.
+   timer = window.setTimeout(recoverHandoff, 1250);
+   return () => {
+     cancelled = true;
+     window.clearTimeout(timer);
+   };
+ }, [pendingChessCode]);
  useEffect(()=>{if(!user)return;const socket=connectSocket();const enter=()=>socket.emit('arcade:enter');socket.on('connect',enter);if(socket.connected)enter();return()=>{socket.off('connect',enter);if(socket.connected)socket.emit('arcade:leave');};},[user?.id]);
  useEffect(()=>{const code=new URLSearchParams(window.location.search).get("room");if(!user||!code||inviteAttempted.current)return;inviteAttempted.current=true;window.history.replaceState({},"",window.location.pathname);void store.joinRoom(code).catch(error=>notify((error as Error).message));},[user?.id]);
  useEffect(()=>{if(store.notice){notify(store.notice);store.clearNotice();}},[store.notice]);
